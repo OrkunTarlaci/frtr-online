@@ -33,7 +33,7 @@ h1 span { color: var(--kirmizi); font-weight: 800; }
 #odaBilgi { font-family: ui-monospace, monospace; color: var(--sari); }
 #ortakBilgi { flex: 1; color: #c9d1dc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #ortakBilgi.bagli { color: #8fe3b0; }
-#menuAc { background: none; border: 0; color: #fff; font-size: 1.4rem; padding: .1rem .4rem; cursor: pointer; }
+#menuAc, #tamEkranUst { background: none; border: 0; color: #fff; font-size: 1.4rem; padding: .1rem .4rem; cursor: pointer; }
 #ortakSavas { background: var(--sari); color: #1d2a3a; font-weight: 700; padding: .4rem .75rem; font-size: .9rem; }
 #ekranKap { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; background: #000; }
 #ekran { image-rendering: pixelated; width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -70,11 +70,10 @@ dialog#menu h2 { margin-top: 0; }
 #uzakYazi { position: absolute; inset: auto 1rem 1rem; padding: .6rem .8rem; border-radius: 10px; background: rgba(20, 32, 48, .92);
   font-size: .95rem; line-height: 1.4; text-align: center; }
 #uzakYazi:empty { display: none; }
-/* ana oyuncunun ekranında: telefondan oynanan misafir oyununun küçük önizlemesi */
-#uzakPanel { position: fixed; right: .75rem; bottom: .75rem; width: 240px; background: #142030; border-radius: 10px; overflow: hidden;
-  box-shadow: 0 4px 18px rgba(0, 0, 0, .45); z-index: 5; }
-#uzakPanel p { margin: 0; padding: .35rem .6rem; font-size: .8rem; color: #c9d1dc; }
-#uzakPanel iframe { display: block; width: 240px; height: 160px; border: 0; pointer-events: none; background: #000; }
+/* ikinci oyuncunun oyunu bu sayfada çalışır ama görünmez (.gizli); yalnız geliştirici denetiminde açılır */
+#uzakPanel { position: fixed; right: .75rem; bottom: .75rem; width: 240px; height: 160px; background: #000; z-index: 5; pointer-events: none; }
+#uzakPanel iframe { display: block; width: 240px; height: 160px; border: 0; background: #000; }
+#uzakPanel.gizli { opacity: 0; z-index: -1; right: 0; bottom: 0; }
 /* çerçevenin kendisi (misafirin oyunu): yalnız oyun ekranı */
 body.kopya #durum, body.kopya #pad, body.kopya #ortakSavas, body.kopya #giris { display: none !important; }
 body.kopya #oyun { padding: 0; height: 100vh; }
@@ -100,3 +99,13 @@ body.kopya #ekranKap { padding: 0; }
   #pad .secim button { width: 5.5rem; }
   body.kopya #ekran { width: 100%; }
 }
+
+/* tam ekran (2026-12-16): üst çubuk kalkar, düğmeler köşede soluk durur */
+body.tam { position: fixed; inset: 0; overflow: hidden; }
+body.tam #durum { position: absolute; top: env(safe-area-inset-top); right: env(safe-area-inset-right); z-index: 3; padding: .2rem; gap: .2rem; background: none; opacity: .45; }
+body.tam #durum:hover, body.tam #durum:focus-within { opacity: 1; }
+body.tam #odaBilgi, body.tam #ortakBilgi { display: none; }
+body.tam #ortakSavas { position: absolute; top: 0; left: 0; z-index: 2; border-radius: 0 0 10px 0; font-size: .75rem; }
+body.tam #oyun { position: relative; }
+body.tam #ekranKap { padding: 0; }
+@media (orientation: landscape) and (max-height: 520px) { body.tam #pad { inset: .4rem env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); } body.tam #pad .omuz { margin-top: 1.8rem; } }
