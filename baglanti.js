@@ -46,7 +46,7 @@ export class SunucuAg {
 }
 
 // ortaklar arasında taşınan oyun iletileri (oda/bağlantı iletileri ayrı işlenir)
-const GECEN = new Set(['veri', 'konum', 'kayit-iste', 'kayit-yok', 'kayit-parca']);
+const GECEN = new Set(['veri', 'konum', 'kayit-iste', 'kayit-yok', 'kayit-parca', 'kayit-hata']);
 
 // ------------------------------------------------------------------ MQTT 3.1.1 (WebSocket üzerinden, yalnız gereken kadar: QoS 0)
 const yaziKod = new TextEncoder(), yaziCoz = new TextDecoder();

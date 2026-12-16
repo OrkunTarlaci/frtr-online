@@ -126,6 +126,9 @@ function iletiAl(m) {
     }
   } else if (m.t === 'kayit-iste') {
     kayitYolla(m);
+  } else if (m.t === 'kayit-hata') {
+    durumYaz('Ortağının telefonu dünyayı gönderemedi (' + m.e + '). Aşağıdaki düğmeyle kendi oyununla başlayabilirsin.', 'hata');
+    kacisGoster();
   } else if (m.t === 'kayit-yok') {
     durumYaz('Ortağın oyunu henüz hiç KAYDEDİLMEMİŞ. Ortağın oyunda START → KAYDET yapsın; kendiliğinden tekrar denenecek.', 'hata');
   } else if (m.t === 'kayit-parca') {
@@ -142,6 +145,11 @@ function iletiAl(m) {
   } else if (m.t === 'ortak-gitti') {
     ortakBagli = false; sonOrtak = null; ortakDurumu(); kutuyaYazOnline(0); konumYaz(null);
   } else if (m.t === 'veri') {
+    if (m.s !== SURUM && !eskiUyarildi) {   // ortağın sayfası eski sürüm: misafir katılımını anlamaz
+      eskiUyarildi = true;
+      durumYaz('Ortağının sayfası ESKİ sürüm. Ortağın sayfayı yenilesin (sayfayı aşağı çek ya da ↻), sonra aynı kodla tekrar girin.', 'hata');
+      if (dunyaBekle) kacisGoster();
+    }
     ortakBagli = true; sonOrtak = m; ortakDurumu(); kutuyaYazOrtak(m);
   }
 }
@@ -206,11 +214,26 @@ async function oyunuBaslat() {
 // ------------------------------------------------------------------ 8a. misafir: ana oyuncunun dünyasına katılma
 // Ana oyuncu kayıt dosyasını (pil kaydı, 128 KB) parça parça yollar. Misafir onu kendi kayıt yuvasına yazar ve oyunu açar;
 // oyun "Devam et"ten sonra cinsiyet + isim sorar ve ana oyuncunun yanına ışınlar (kutu misafirKur, tr_qol.c TR_OnlineMisafirDene).
-let dunyaBekle = false, misafirKur = 0, dunyaZamanlayici = null, gelenParcalar = null;
+const SURUM = 2;   // misafir katılımı (kayit-iste) olan sürüm; değişince artır
+let dunyaBekle = false, misafirKur = 0, dunyaZamanlayici = null, gelenParcalar = null, eskiUyarildi = false, dunyaIstekSayisi = 0;
+// misafir sonsuza dek beklemesin: kendi kaydıyla (ya da yeni oyunla) başlama düğmesi
+function kacisGoster() {
+  if ($('kacis') || !dunyaBekle) return;
+  const d = document.createElement('button');
+  d.id = 'kacis'; d.type = 'button'; d.className = 'dugme ikincil';
+  d.textContent = 'Beklemeden kendi oyunumla başla';
+  d.addEventListener('click', () => { dunyaBekle = false; misafirKur = 0; clearTimeout(dunyaZamanlayici); d.remove(); oyunuBaslat(); });
+  $('odaDurum').after(d);
+}
 function dunyaAnahtari() { return 'frtr-dunya-' + oda + '-' + kayitYuvasi; }
 function dunyaIste() {
   // eksik parçaları iste (ilk istekte hepsi); 4 sn'de ilerleme yoksa yeniden
   const g = gelenParcalar;
+  dunyaIstekSayisi++;
+  if (!g && !eskiUyarildi) {
+    if (dunyaIstekSayisi === 4) durumYaz('Ortağından yanıt yok. Ortağının sayfası AÇIK ve ekranda olmalı; birkaç dakikadır açıksa ortağın sayfayı yenilesin.', 'hata');
+    if (dunyaIstekSayisi >= 4) kacisGoster();
+  }
   const eksik = g ? [...Array(g.n).keys()].filter(i => g.p[i] === undefined) : null;
   gonder({ t: 'kayit-iste', kimlik: g ? g.kimlik : null, eksik });
   clearTimeout(dunyaZamanlayici);
@@ -219,25 +242,30 @@ function dunyaIste() {
 let kayitOnbellek = null;
 const kayitSayac = window.__frtrKayit = { istek: 0, gonderilen: 0, alinan: 0 };   // hata ayıklama
 // kayıt dosyası çoğunlukla boş: göndermeden önce sıkıştır (128 KB -> genelde 20-40 KB)
+const sikistirmaVar = typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
 async function sikistir(b, ac) {
   const akim = new Blob([b]).stream().pipeThrough(ac ? new DecompressionStream('deflate-raw') : new CompressionStream('deflate-raw'));
   return new Uint8Array(await new Response(akim).arrayBuffer());
 }
 function b64(b) { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); }
 async function kayitYolla(m) {
+  try { await kayitYollaIc(m); } catch (e) { gonder({ t: 'kayit-hata', e: String(e && e.message || e).slice(0, 80) }); }
+}
+async function kayitYollaIc(m) {
   kayitSayac.istek++;
   if (!kayitOnbellek || !m || m.kimlik !== kayitOnbellek.kimlik || !Array.isArray(m.eksik)) {
     const kayit = Module && Module.getSave && Module.getSave();
     if (!kayit || !kayit.length) { gonder({ t: 'kayit-yok' }); return; }
-    const v = b64(await sikistir(new Uint8Array(kayit), false)), PARCA = 8000, n = Math.ceil(v.length / PARCA);
-    kayitOnbellek = { kimlik: Date.now() % 1e9, n, p: [...Array(n).keys()].map(i => v.slice(i * PARCA, (i + 1) * PARCA)) };
+    const z = sikistirmaVar ? 1 : 0;
+    const v = b64(z ? await sikistir(new Uint8Array(kayit), false) : new Uint8Array(kayit)), PARCA = 8000, n = Math.ceil(v.length / PARCA);
+    kayitOnbellek = { kimlik: Date.now() % 1e9, n, z, p: [...Array(n).keys()].map(i => v.slice(i * PARCA, (i + 1) * PARCA)) };
     m = { eksik: [...Array(n).keys()] };
   }
   const o = kayitOnbellek;
   kayitSayac.son = { istenenKimlik: m.kimlik, benimKimlik: o.kimlik, n: o.n, eksik: m.eksik && m.eksik.length };
   // hepsi birden gider (arka plandaki sekmede zamanlayıcılar yavaşlar); aracılar sırayı karıştırsa da (kim, n) kümesi korur
   // parça sayısı 'adet': 'n' adını bağlantı katmanı sıra numarası olarak kullanıyor
-  for (const i of m.eksik) if (i >= 0 && i < o.n) { gonder({ t: 'kayit-parca', kimlik: o.kimlik, i, adet: o.n, d: o.p[i] }); kayitSayac.gonderilen++; }
+  for (const i of m.eksik) if (i >= 0 && i < o.n) { gonder({ t: 'kayit-parca', kimlik: o.kimlik, i, adet: o.n, z: o.z, d: o.p[i] }); kayitSayac.gonderilen++; }
 }
 async function kayitParcaAl(m) {
   if (!dunyaBekle) return;
@@ -252,7 +280,7 @@ async function kayitParcaAl(m) {
   if (tamam < gelenParcalar.n) return;
   const s = atob(gelenParcalar.p.join('')), z = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) z[i] = s.charCodeAt(i);
-  const u = await sikistir(z, true);
+  const u = m.z === 0 ? z : await sikistir(z, true);
   gelenParcalar = null; dunyaBekle = false; clearTimeout(dunyaZamanlayici);
   await depoKoy('kayit-' + kayitYuvasi, u);
   durumYaz('Ortağının dünyası geldi. "Devam et" de; sonra kendini tanıt.');
@@ -344,7 +372,7 @@ function esitle() {
   if (simdi - sonGonderim < 1200 && !u8[k + KUTU.savasta]) return;
   sonGonderim = simdi;
   gonder({
-    t: 'veri', ad: Array.from(u8.slice(k + KUTU.benimAd, k + KUTU.benimAd + 8)), cins: u8[k + KUTU.benimCins],
+    t: 'veri', s: SURUM, ad: Array.from(u8.slice(k + KUTU.benimAd, k + KUTU.benimAd + 8)), cins: u8[k + KUTU.benimCins],
     mon: sonPartim, savasta: u8[k + KUTU.savasta], rakip: u8[k + KUTU.rakip] | (u8[k + KUTU.rakip + 1] << 8),
     harita: u8[k + KUTU.harita] | (u8[k + KUTU.harita + 1] << 8),
   });
