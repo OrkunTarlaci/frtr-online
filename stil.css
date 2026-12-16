@@ -63,3 +63,19 @@ dialog#menu h2 { margin-top: 0; }
   #ekranKap { padding: 1rem; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* uzak oyun (2026-12-16): telefonda oyun dosyası yok, görüntü ana oyuncunun bilgisayarından gelir */
+#ekranKap { position: relative; }
+#uzakVideo, #uzakResim { image-rendering: pixelated; width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+#uzakYazi { position: absolute; inset: auto 1rem 1rem; padding: .6rem .8rem; border-radius: 10px; background: rgba(20, 32, 48, .92);
+  font-size: .95rem; line-height: 1.4; text-align: center; }
+#uzakYazi:empty { display: none; }
+/* ana oyuncunun ekranında: telefondan oynanan misafir oyununun küçük önizlemesi */
+#uzakPanel { position: fixed; right: .75rem; bottom: .75rem; width: 240px; background: #142030; border-radius: 10px; overflow: hidden;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, .45); z-index: 5; }
+#uzakPanel p { margin: 0; padding: .35rem .6rem; font-size: .8rem; color: #c9d1dc; }
+#uzakPanel iframe { display: block; width: 240px; height: 160px; border: 0; pointer-events: none; background: #000; }
+/* çerçevenin kendisi (misafirin oyunu): yalnız oyun ekranı */
+body.kopya #durum, body.kopya #pad, body.kopya #ortakSavas, body.kopya #giris { display: none !important; }
+body.kopya #oyun { padding: 0; height: 100vh; }
+body.kopya #ekranKap { padding: 0; }

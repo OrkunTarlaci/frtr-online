@@ -1,4 +1,4 @@
-import { agSec } from './baglanti.js';
+import { agSec, YerelAg } from './baglanti.js';
 // FireRed TR — ONLINE istemcisi (2026-12-16). Ayrıntı: online/BENIOKU.md
 //
 // Akış: oyun dosyası (kullanıcının kendi .gba'sı, tarayıcıda saklanır) -> oda kur / koda katıl -> mGBA (WebAssembly) açılır ->
@@ -63,7 +63,19 @@ function adCoz(baytlar) {
 }
 
 // ------------------------------------------------------------------ 5. durum
-const kayitYuvasi = new URLSearchParams(location.search).get('kayit') || '1';   // aynı cihazda iki oyuncu: ?kayit=2
+const P = new URLSearchParams(location.search);
+// ?uzakkopya=1: bu sayfa, ana oyuncunun bilgisayarında çalışan MİSAFİRİN oyunu (ana sayfanın içindeki çerçeve)
+const kopyaMod = P.get('uzakkopya') === '1';
+const kayitYuvasi = kopyaMod ? 'uzak' : (P.get('kayit') || '1');   // aynı cihazda iki oyuncu: ?kayit=2
+let uzakIstemci = false;   // telefon oyun dosyası olmadan katıldı: ekran ana oyuncunun bilgisayarından gelir
+if (kopyaMod) {
+  // misafirin oyununun ekranını ana sayfa okuyup telefona yollayacak: WebGL çizim tamponu her kareden sonra silinmesin
+  const asilBaglam = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (tur, ayar) {
+    if (/webgl/i.test(tur)) ayar = Object.assign({}, ayar, { preserveDrawingBuffer: true });
+    return asilBaglam.call(this, tur, ayar);
+  };
+}
 let romBaytlari = null, Module = null, ag = null, oda = null, rol = null, ortakBagli = false, tekBasina = false;
 let ewram = -1, sonOrtak = null, sonPartim = null, sonGonderim = 0;
 
@@ -101,9 +113,24 @@ function agAl() {
   if (!agHazir) agHazir = agSec(iletiAl).then(a => (ag = a));
   return agHazir;
 }
-function gonder(nesne) { if (ag) ag.gonder(nesne); }
+// oyun iletileri: misafirin oyunu bu bilgisayardaysa (yerelAg) ona, değilse internetteki ortağa
+function gonder(nesne) { const a = yerelAg || ag; if (a) a.gonder(nesne); }
+function agGonder(nesne) { if (ag) ag.gonder(nesne); }   // her zaman internetteki ortağa (telefon)
 
+// internetten (ya da evdeki sunucudan) gelen iletiler
 function iletiAl(m) {
+  if (uzakIstemci) return uzakIstemciIleti(m);
+  if (rol === 'ana' || m.t === 'oda') {
+    if (m.t === 'uzak-iste' || m.t === 'rtc' || m.t === 'tus') return uzakAnaIleti(m);
+    if (yerelAg) {   // misafirin oyunu bu bilgisayarda: internetteki ortak yalnız ekran + tuş
+      if (m.t === 'ortak-gitti' || m.t === 'baglanti-koptu') return uzakAnaIleti(m);
+      if (m.t !== 'oda' && m.t !== 'hata') return;
+    }
+  }
+  return oyunIleti(m);
+}
+// oyunla ilgili iletiler (internetten ya da aynı bilgisayardaki misafir oyunundan)
+function oyunIleti(m) {
   if (m.t === 'oda') {
     oda = m.kod; rol = m.rol;
     localStorage.setItem('frtr-son-oda', oda);
@@ -161,9 +188,9 @@ $('odaKur').addEventListener('click', async () => {
 $('katil').addEventListener('click', katil);
 $('kodGir').addEventListener('keydown', e => { if (e.key === 'Enter') katil(); });
 async function katil() {
-  if (!romHazirMi()) return;
   const kod = $('kodGir').value.trim().toUpperCase();
   if (kod.length !== 6) return durumYaz('Oda kodu 6 harf/rakam olmalı.', 'hata');
+  uzakIstemci = !romBaytlari;   // oyun dosyası yok: oyun ortağın bilgisayarında çalışır, ekranı buraya gelir
   try { durumYaz('Katılınıyor…'); await (await agAl()).katil(kod); } catch (e) { durumYaz(e.message, 'hata'); }
 }
 $('tekBasina').addEventListener('click', () => { if (!romHazirMi()) return; tekBasina = true; oyunuBaslat(); });
@@ -207,6 +234,7 @@ async function oyunuBaslat() {
   });
   Module.loadGame(romYolu, kayitYolu);
   Module.toggleInput(false);   // klavyeyi biz yönetiyoruz (oda kodu kutusu vb. ile çakışmasın)
+  if (kopyaMod) try { Module.setVolume(0); } catch (e) { /* yok */ }   // iki oyunun sesi üst üste binmesin
   setInterval(esitle, 400);
   setInterval(konumYolla, 100);
 }
@@ -317,6 +345,227 @@ function konumYaz(b) {
   u8.set(b.map(x => x & 0xFF), k + KUTU.ortakKonum);
 }
 
+// ------------------------------------------------------------------ 8c. UZAK OYUN: katılanın oyun dosyası yok (2026-12-16)
+// Telefon oyun dosyası olmadan katılırsa misafirin oyunu ANA oyuncunun bilgisayarında, sayfadaki küçük bir çerçevede
+// (?uzakkopya=1) ikinci bir emülatör olarak çalışır. İki oyun aynı bilgisayarda YerelAg ile konuşur (ortak karakter, konum,
+// ikili savaş, dünya aktarımı aynen). Telefona yalnız o çerçevenin GÖRÜNTÜSÜ gider (WebRTC; olmazsa MQTT ile resim resim),
+// telefonun tuşları geri gelir. Oyun dosyası hiçbir zaman internete çıkmaz.
+const BUZ = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }];
+function adaylariBekle(pc, ms = 3000) {   // tüm bağlantı adayları toplanınca (ya da süre dolunca) tek seferde gönder
+  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise(ok => {
+    const bitir = () => { pc.removeEventListener('icegatheringstatechange', bak); ok(); };
+    const bak = () => { if (pc.iceGatheringState === 'complete') bitir(); };
+    pc.addEventListener('icegatheringstatechange', bak);
+    setTimeout(bitir, ms);
+  });
+}
+
+// ---- ana oyuncu tarafı (bilgisayar)
+let yerelAg = null, uzakCerceve = null, uzakOturumAna = null, uzakPcAna = null, uzakKanalAna = null, uzakAkis = null;
+let kopyaTuval = null, kopyaDongu = null, kareZamanlayici = null, uzakTusSira = 0, uzakTuslar = new Map(), uzakYedekZamanlayici = null;
+function uzakAnaIleti(m) {
+  if (m.t === 'uzak-iste') {
+    if (!Module || typeof m.o !== 'string') return;   // kendi oyunumuz daha açılmadı: telefon birkaç sn sonra yine ister
+    uzakCerceveKur();
+    if (m.o !== uzakOturumAna) { uzakOturumAna = m.o; uzakYayinBaslat(); }
+    else if (!uzakPcAna && !kareZamanlayici) uzakYayinBaslat();
+  } else if (m.t === 'rtc') {
+    if (m.o === uzakOturumAna && m.sdp && uzakPcAna && uzakPcAna.signalingState === 'have-local-offer')
+      uzakPcAna.setRemoteDescription(m.sdp).catch(() => kareAkisiBaslat());
+  } else if (m.t === 'tus') {
+    if (m.o === uzakOturumAna) uzakTusUygula(m);
+  } else if (m.t === 'ortak-gitti' || m.t === 'baglanti-koptu') {
+    uzakYayinDurdur();   // telefon gitti; misafirin oyunu çalışmayı sürdürür, telefon dönünce görüntü yeniden başlar
+    uzakOturumAna = null;
+  }
+}
+function uzakCerceveKur() {
+  if (uzakCerceve) return;
+  yerelAg = new YerelAg(oyunIleti, oda, 'ana');
+  ortakBagli = false; sonOrtak = null; ortakDurumu(); konumYaz(null);
+  const panel = document.createElement('div');
+  panel.id = 'uzakPanel';
+  const yazi = document.createElement('p');
+  yazi.textContent = 'Ortağının oyunu (telefonundan oynuyor). Bu sayfayı kapatma.';
+  uzakCerceve = document.createElement('iframe');
+  uzakCerceve.title = 'Ortağının oyunu';
+  uzakCerceve.src = location.pathname + '?uzakkopya=1&oda=' + encodeURIComponent(oda);
+  panel.append(yazi, uzakCerceve);
+  document.body.append(panel);
+  agGonder({ t: 'uzak-durum', yazi: 'Oyunun ortağının bilgisayarında açılıyor…' });
+}
+function cerceveTuvali() {   // misafirin oyunu açılınca onun ekran tuvali
+  return new Promise(ok => {
+    const bak = () => {
+      try {
+        const w = uzakCerceve && uzakCerceve.contentWindow, c = w && w.document.getElementById('ekran');
+        if (c && w.frtrOnline && w.frtrOnline.calisiyor()) return ok(c);
+      } catch (e) { /* çerçeve yükleniyor */ }
+      setTimeout(bak, 400);
+    };
+    bak();
+  });
+}
+async function uzakYayinBaslat() {
+  uzakYayinDurdur();
+  const oturum = uzakOturumAna;
+  uzakTusSira = 0;
+  const tuval = await cerceveTuvali();
+  if (oturum !== uzakOturumAna) return;
+  if (!kopyaTuval) {
+    // emülatörün WebGL tuvalinden doğrudan akış her tarayıcıda kare vermiyor: saniyede 30 kez düz (2D) bir tuvale kopyala
+    kopyaTuval = document.createElement('canvas');
+    kopyaTuval.width = 240; kopyaTuval.height = 160;
+    const c = kopyaTuval.getContext('2d');
+    kopyaDongu = setInterval(() => { try { c.drawImage(tuval, 0, 0, 240, 160); } catch (e) { /* çerçeve kapandı */ } }, 33);
+    uzakAkis = kopyaTuval.captureStream(30);
+  }
+  try {
+    const pc = uzakPcAna = new RTCPeerConnection({ iceServers: BUZ });
+    for (const t of uzakAkis.getVideoTracks()) pc.addTrack(t, uzakAkis);
+    uzakKanalAna = pc.createDataChannel('tus');
+    uzakKanalAna.onmessage = e => { try { const m = JSON.parse(e.data); if (m.o === uzakOturumAna) uzakTusUygula(m); } catch (x) { /* bozuk */ } };
+    pc.onconnectionstatechange = () => {
+      if (pc !== uzakPcAna) return;
+      if (pc.connectionState === 'connected') kareAkisiDurdur();
+      else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') kareAkisiBaslat();
+    };
+    await pc.setLocalDescription(await pc.createOffer());
+    await adaylariBekle(pc);
+    if (oturum !== uzakOturumAna) return;
+    agGonder({ t: 'rtc', o: oturum, sdp: pc.localDescription.toJSON() });
+  } catch (e) { kareAkisiBaslat(); }
+  agGonder({ t: 'uzak-durum', yazi: '' });
+  // doğrudan görüntü bağlantısı (WebRTC) 10 sn'de kurulamazsa yedek: internet aracısı üzerinden saniyede ~8 resim
+  clearTimeout(uzakYedekZamanlayici);
+  uzakYedekZamanlayici = setTimeout(() => {
+    if (oturum === uzakOturumAna && !(uzakPcAna && uzakPcAna.connectionState === 'connected')) kareAkisiBaslat();
+  }, 10000);
+}
+function kareAkisiBaslat() {
+  if (kareZamanlayici || !kopyaTuval) return;
+  kareZamanlayici = setInterval(() => {
+    if (uzakOturumAna) agGonder({ t: 'kare', o: uzakOturumAna, d: kopyaTuval.toDataURL('image/jpeg', 0.6).split(',')[1] });
+  }, 125);
+}
+function kareAkisiDurdur() { clearInterval(kareZamanlayici); kareZamanlayici = null; }
+function uzakYayinDurdur() {
+  kareAkisiDurdur();
+  clearTimeout(uzakYedekZamanlayici);
+  if (uzakPcAna) { try { uzakPcAna.close(); } catch (e) { /* kapalı */ } }
+  uzakPcAna = null; uzakKanalAna = null;
+  uzakTusUygula({ q: Infinity, s: [] });   // basılı kalan tuş olmasın
+  uzakTusSira = 0;
+}
+function uzakTusUygula(m) {   // m.s: telefonda o an basılı tuşların tamamı; m.q: sıra (eski ileti geç gelirse atla)
+  if (!(m.q > uzakTusSira) || !Array.isArray(m.s)) return;
+  uzakTusSira = m.q === Infinity ? 0 : m.q;
+  let w = null;
+  try { w = uzakCerceve && uzakCerceve.contentWindow.frtrOnline; } catch (e) { /* yok */ }
+  if (!w) return;
+  const yeni = new Set(m.s.filter(t => typeof t === 'string'));
+  const simdi = performance.now();
+  for (const t of yeni) if (!uzakTuslar.has(t)) { uzakTuslar.set(t, simdi); w.bas(t); }
+  for (const [t, zaman] of uzakTuslar) if (!yeni.has(t)) {
+    uzakTuslar.delete(t);
+    // ağdan "bas" ve "bırak" aynı kareye düşerse oyun dokunuşu kaçırmasın: en az 60 ms basılı tut
+    setTimeout(() => { if (!uzakTuslar.has(t)) w.birak(t); }, Math.max(0, 60 - (simdi - zaman)));
+  }
+}
+
+// ---- misafirin oyunu (çerçeve, ana oyuncunun bilgisayarında)
+async function kopyaBaslat() {
+  document.body.classList.add('kopya');
+  $('giris').hidden = true;
+  romBaytlari = await depoAl('rom');
+  if (!romBaytlari) return;
+  oda = P.get('oda');
+  ag = new YerelAg(oyunIleti, oda, 'misafir');
+  agHazir = Promise.resolve(ag);
+  oyunIleti({ t: 'oda', kod: oda, rol: 'katilimci' });
+}
+
+// ---- telefon tarafı (oyun dosyası yok)
+const uzakOturum = Math.random().toString(36).slice(2, 10);
+let uzakPc = null, uzakKanal = null, uzakIsteZamanlayici = null, tusSira = 0, sonGoruntu = 0;
+function uzakIstemciIleti(m) {
+  if (m.t === 'oda') {
+    oda = m.kod; rol = m.rol;
+    localStorage.setItem('frtr-son-oda', oda);
+    $('odaBilgi').textContent = 'ODA ' + oda;
+    uzakEkranAc();
+    uzakBilgi('Ortağına bağlanılıyor… (ortağının sayfası bilgisayarında açık olmalı)');
+  } else if (m.t === 'ortak-geldi') {
+    ortakBagli = true; ortakDurumu(); uzakIste();
+  } else if (m.t === 'ortak-gitti' || m.t === 'baglanti-koptu') {
+    ortakBagli = false; ortakDurumu();
+    uzakBilgi('Ortağının bağlantısı koptu. Geri gelmesi bekleniyor…');
+  } else if (m.t === 'hata') {
+    uzakBilgi(m.mesaj);
+  } else if (m.t === 'veri') {
+    sonOrtak = m; ortakBagli = true; ortakDurumu();
+  } else if (m.t === 'uzak-durum') {
+    if (Date.now() - sonGoruntu > 3000) uzakBilgi(m.yazi);
+  } else if (m.t === 'rtc') {
+    if (m.o === uzakOturum && m.sdp) uzakCevapla(m.sdp);
+  } else if (m.t === 'kare') {
+    if (m.o !== uzakOturum || typeof m.d !== 'string') return;
+    const v = $('uzakVideo'), r = $('uzakResim');
+    if (v.readyState >= 2 && !v.paused && !v.hidden) return;   // doğrudan görüntü akıyor: yedek resimlere gerek yok
+    r.hidden = false; v.hidden = true;
+    r.src = 'data:image/jpeg;base64,' + m.d;
+    goruntuGeldi();
+  }
+}
+function uzakBilgi(yazi) { const y = $('uzakYazi'); if (y) y.textContent = yazi || ''; }
+function uzakEkranAc() {
+  $('giris').hidden = true;
+  $('oyun').hidden = false;
+  $('ekran').hidden = true;
+  if (!$('uzakVideo')) {
+    const v = document.createElement('video');
+    v.id = 'uzakVideo'; v.muted = true; v.playsInline = true; v.autoplay = true; v.setAttribute('playsinline', '');
+    const r = document.createElement('img');
+    r.id = 'uzakResim'; r.alt = 'Oyun ekranı'; r.hidden = true;
+    const y = document.createElement('div');
+    y.id = 'uzakYazi'; y.setAttribute('role', 'status');
+    $('ekranKap').append(v, r, y);
+    v.addEventListener('playing', () => { v.hidden = false; $('uzakResim').hidden = true; goruntuGeldi(); });
+  }
+  ortakDurumu();
+  setInterval(() => { if (ortakBagli) tusYolla(); }, 1000);   // kaybolan tuş iletisi kalıcı olmasın
+}
+function goruntuGeldi() { if (Date.now() - sonGoruntu > 3000) uzakBilgi(''); sonGoruntu = Date.now(); }
+function uzakIste() {   // görüntü gelene kadar birkaç sn'de bir iste (ortağın oyunu daha açılıyor olabilir)
+  clearTimeout(uzakIsteZamanlayici);
+  if (!ortakBagli) return;
+  if (Date.now() - sonGoruntu > 4000) agGonder({ t: 'uzak-iste', o: uzakOturum });
+  uzakIsteZamanlayici = setTimeout(uzakIste, 5000);
+}
+async function uzakCevapla(teklif) {
+  try {
+    if (uzakPc) uzakPc.close();
+    const pc = uzakPc = new RTCPeerConnection({ iceServers: BUZ });
+    pc.ontrack = e => {
+      const v = $('uzakVideo');
+      v.srcObject = e.streams[0] || new MediaStream([e.track]);
+      v.play().catch(() => {});
+    };
+    pc.ondatachannel = e => { uzakKanal = e.channel; uzakKanal.onopen = () => tusYolla(); };
+    await pc.setRemoteDescription(teklif);
+    await pc.setLocalDescription(await pc.createAnswer());
+    await adaylariBekle(pc);
+    agGonder({ t: 'rtc', o: uzakOturum, sdp: pc.localDescription.toJSON() });
+  } catch (e) { /* olmazsa ana oyuncu resim resim yollar */ }
+}
+function tusYolla() {
+  const s = [...basili].filter(([, n]) => n > 0).map(([t]) => t);
+  const m = { t: 'tus', o: uzakOturum, q: ++tusSira, s };
+  if (uzakKanal && uzakKanal.readyState === 'open') uzakKanal.send(JSON.stringify(m));
+  else agGonder(m);
+}
+
 // ------------------------------------------------------------------ 9. posta kutusu
 function bellek() { return wasmBellek ? new Uint8Array(wasmBellek.buffer) : null; }
 const IMZA32 = new Uint32Array(new TextEncoder().encode(KUTU.IMZA).buffer);
@@ -398,8 +647,8 @@ function kutuyaYazOnline(deger) {
 
 // ------------------------------------------------------------------ 10. tuşlar: dokunmatik, klavye, oyun kolu
 const basili = new Map();   // tuş -> kaç kaynak basıyor
-function bas(t) { const n = (basili.get(t) || 0) + 1; basili.set(t, n); if (n === 1 && Module) Module.buttonPress(t); }
-function birak(t) { const n = (basili.get(t) || 0) - 1; basili.set(t, Math.max(0, n)); if (n === 0 && Module) Module.buttonUnpress(t); }
+function bas(t) { const n = (basili.get(t) || 0) + 1; basili.set(t, n); if (n === 1) { if (Module) Module.buttonPress(t); if (uzakIstemci) tusYolla(); } }
+function birak(t) { const n = (basili.get(t) || 0) - 1; basili.set(t, Math.max(0, n)); if (n === 0) { if (Module) Module.buttonUnpress(t); if (uzakIstemci) tusYolla(); } }
 
 document.querySelectorAll('#pad button[data-t]').forEach(d => {
   const t = d.dataset.t;
@@ -424,7 +673,7 @@ const KLAVYE = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight
   Enter: 'Start', Backspace: 'Select', a: 'L', A: 'L', s: 'R', S: 'R' };
 const klavyeBasili = new Set();
 addEventListener('keydown', e => {
-  if ($('oyun').hidden || e.target.closest('input, dialog[open]')) return;
+  if (kopyaMod || $('oyun').hidden || e.target.closest('input, dialog[open]')) return;
   const t = KLAVYE[e.key];
   if (!t) return;
   e.preventDefault();
@@ -440,6 +689,7 @@ addEventListener('blur', () => { for (const [t, n] of basili) if (n > 0) { basil
 const KOL = { 0: 'A', 1: 'B', 2: 'B', 3: 'A', 4: 'L', 5: 'R', 6: 'L', 7: 'R', 8: 'Select', 9: 'Start', 12: 'Up', 13: 'Down', 14: 'Left', 15: 'Right' };
 const kolOnceki = new Set();
 function kolOku() {
+  if (kopyaMod) return;   // misafirin oyunu yalnız telefondan gelen tuşlarla oynanır
   const simdi = new Set();
   for (const kol of navigator.getGamepads ? navigator.getGamepads() : []) {
     if (!kol) continue;
@@ -503,7 +753,7 @@ const sonOda = davetKodu || localStorage.getItem('frtr-son-oda');
 if (sonOda) $('kodGir').value = sonOda.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
 if (davetKodu) durumYaz('Davet kodu hazır: oyun dosyan seçili değilse önce onu seç, sonra "Katıl"a bas.');
 if (matchMedia('(hover: hover) and (min-width: 900px)').matches) $('pad').classList.add('oto');
-romHazirla();
+if (kopyaMod) kopyaBaslat(); else romHazirla();
 
 // geliştirici için: tarayıcı konsolunda frtrOnline.durum() kutunun yerini ve içeriğini gösterir
 window.frtrOnline = {
@@ -525,4 +775,16 @@ window.frtrOnline = {
       baglanti: ag ? (ag.baglar ? ag.baglar.map(b => b.url.split('/')[2] + (b.hazir ? ' bağlı' : ' yok')) : 'evdeki sunucu') : 'yok' };
   },
   bas, birak,
+  calisiyor: () => !!Module,
+  // uzak oyun durumu (hata ayıklama)
+  uzak: () => ({ oturumAna: uzakOturumAna, pcAna: uzakPcAna && uzakPcAna.connectionState, sinyalAna: uzakPcAna && uzakPcAna.signalingState,
+    resimAkisi: !!kareZamanlayici, cerceve: !!uzakCerceve, oturum: uzakIstemci ? uzakOturum : null, pc: uzakPc && uzakPc.connectionState,
+    kanal: uzakKanal && uzakKanal.readyState, sonGoruntu: sonGoruntu ? Date.now() - sonGoruntu : null }),
+  uzakYedekDene: () => { kareAkisiBaslat(); return !!kareZamanlayici; },   // test: yedek resim akışını elle başlat
+  async uzakIst() {
+    const pc = uzakPc || uzakPcAna, r = [];
+    if (!pc) return r;
+    (await pc.getStats()).forEach(x => { if (/rtp|media-source/.test(x.type)) r.push({ tur: x.type, cozulen: x.framesDecoded, giden: x.framesSent, kare: x.frames, bayt: x.bytesReceived || x.bytesSent, gen: x.width || x.frameWidth }); });
+    return r;
+  },
 };

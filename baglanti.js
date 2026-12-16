@@ -46,7 +46,9 @@ export class SunucuAg {
 }
 
 // ortaklar arasında taşınan oyun iletileri (oda/bağlantı iletileri ayrı işlenir)
-const GECEN = new Set(['veri', 'konum', 'kayit-iste', 'kayit-yok', 'kayit-parca', 'kayit-hata']);
+// uzak oyun (telefonda oyun dosyası yok): 'uzak-iste' telefon -> ana, 'rtc' görüntü bağlantısı kurulumu, 'kare' yedek görüntü,
+// 'tus' telefonun basılı tuşları, 'uzak-durum' ana -> telefon bilgi yazısı
+const GECEN = new Set(['veri', 'konum', 'kayit-iste', 'kayit-yok', 'kayit-parca', 'kayit-hata', 'uzak-iste', 'rtc', 'kare', 'tus', 'uzak-durum']);
 
 // ------------------------------------------------------------------ MQTT 3.1.1 (WebSocket üzerinden, yalnız gereken kadar: QoS 0)
 const yaziKod = new TextEncoder(), yaziCoz = new TextDecoder();
@@ -186,6 +188,31 @@ export class MqttAg {
     }
     if (GECEN.has(m.t)) this.alici(m);
   }
+}
+
+// ------------------------------------------------------------------ aynı bilgisayardaki iki oyun (BroadcastChannel)
+// Telefonda oyun dosyası yoksa misafirin oyunu ana oyuncunun bilgisayarında, sayfanın içindeki bir çerçevede çalışır.
+// Ana oyun ile o çerçeve birbirleriyle bu kanal üzerinden, MQTT'deki gibi aynı iletilerle konuşur (internete çıkmaz).
+export class YerelAg {
+  constructor(alici, oda, rol) {
+    this.alici = alici; this.oda = oda; this.rol = rol; this.ortakVar = false; this.sonDuyulan = 0;
+    this.kanal = new BroadcastChannel('frtr-yerel-' + oda);
+    this.kanal.onmessage = e => this.gelen(e.data);
+    this.yolla({ t: 'merhaba' });
+    this.nabiz = setInterval(() => {
+      this.yolla({ t: 'nabiz' });
+      if (this.ortakVar && Date.now() - this.sonDuyulan > 8000) { this.ortakVar = false; this.alici({ t: 'ortak-gitti' }); }
+    }, 2000);
+  }
+  yolla(m) { this.kanal.postMessage({ ...m, kimden: this.rol }); }
+  gonder(m) { this.yolla(m); }
+  gelen(m) {
+    if (!m || m.kimden === this.rol) return;
+    this.sonDuyulan = Date.now();
+    if (!this.ortakVar) { this.ortakVar = true; this.alici({ t: 'ortak-geldi' }); if (m.t === 'merhaba') this.yolla({ t: 'merhaba' }); }
+    if (GECEN.has(m.t)) this.alici(m);
+  }
+  kapat() { clearInterval(this.nabiz); this.kanal.close(); }
 }
 
 // Sayfayı sunucu.js mi veriyor? (o zaman evdeki aktarıcı; değilse MQTT)
