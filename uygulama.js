@@ -72,6 +72,11 @@ function adCoz(baytlar) {
 const P = new URLSearchParams(location.search);
 // ?uzakkopya=1: bu sayfa, ana oyuncunun bilgisayarında çalışan MİSAFİRİN oyunu (ana sayfanın içindeki çerçeve)
 const kopyaMod = P.get('uzakkopya') === '1';
+// Emülatör de oyun kollarını kendisi okur (SDL): bilgisayardaki kol, gizli çerçevedeki ortağın oyununa da basardı.
+// Kolları yalnız bu sayfa okur (kolOku); emülatöre hiç gösterilmez.
+const dokunmatik = matchMedia('(pointer: coarse)').matches;
+const kollar = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [];
+try { Object.defineProperty(navigator, 'getGamepads', { value: () => [], configurable: true }); } catch (e) { /* yok */ }
 const kayitYuvasi = kopyaMod ? 'uzak' : (P.get('kayit') || '1');   // aynı cihazda iki oyuncu: ?kayit=2
 let uzakIstemci = false;   // telefon oyun dosyası olmadan katıldı: ekran ana oyuncunun bilgisayarından gelir
 if (kopyaMod) {
@@ -651,9 +656,12 @@ function uzakYayinDurdur() {
   uzakTusUygula({ q: Infinity, s: [] });   // basılı kalan tuş olmasın
   uzakTusSira = 0;
 }
+let uzakTusKesildi = 0;
 function uzakTusUygula(m) {   // m.s: telefonda o an basılı tuşların tamamı; m.q: sıra (eski ileti geç gelirse atla)
   if (!(m.q > uzakTusSira) || !Array.isArray(m.s)) return;
   uzakTusSira = m.q === Infinity ? 0 : m.q;
+  clearTimeout(uzakTusKesildi);   // telefon basılı tuşu 250 ms'de bir yineler; 1,5 sn ses çıkmazsa tuş basılı kalmasın
+  if (m.s.length) uzakTusKesildi = setTimeout(() => uzakTusUygula({ q: uzakTusSira + 0.5, s: [] }), 1500);
   let w = null;
   try { w = uzakCerceve && uzakCerceve.contentWindow.frtrOnline; } catch (e) { /* yok */ }
   if (!w) return;
@@ -753,7 +761,10 @@ async function uzakCevapla(teklif) {
     agGonder({ t: 'rtc', o: uzakOturum, sdp: pc.localDescription.toJSON() });
   } catch (e) { /* olmazsa ana oyuncu resim resim yollar */ }
 }
-function tusYolla() {
+setInterval(() => { if (uzakIstemci && ([...basili].some(([, n]) => n > 0) || tusSon-- > 0)) tusYolla(true); }, 250);
+let tusSon = 0;   // son tuş bırakıldıktan sonra birkaç kez daha "hepsi boş" de (bırakma iletisi kaybolursa)
+function tusYolla(yineleme) {
+  if (!yineleme) tusSon = 3;
   const s = [...basili].filter(([, n]) => n > 0).map(([t]) => t);
   const m = { t: 'tus', o: uzakOturum, q: ++tusSira, s };
   if (uzakKanal && uzakKanal.readyState === 'open') uzakKanal.send(JSON.stringify(m));
@@ -882,16 +893,40 @@ addEventListener('keyup', e => {
   const t = KLAVYE[e.key];
   if (t && klavyeBasili.delete(e.code)) birak(t);
 });
-addEventListener('blur', () => { for (const [t, n] of basili) if (n > 0) { basili.set(t, 0); if (Module) Module.buttonUnpress(t); } klavyeBasili.clear(); });
+function hepsiniBirak() {   // sayfa arkaya gitti / odak kaçtı: hiçbir tuş basılı kalmasın
+  let vardi = false;
+  for (const [t, n] of basili) if (n > 0) { vardi = true; basili.set(t, 0); if (Module) Module.buttonUnpress(t); }
+  klavyeBasili.clear();
+  if (vardi && uzakIstemci) tusYolla();
+}
+if (!kopyaMod) {
+  addEventListener('blur', hepsiniBirak);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) hepsiniBirak(); });
+}
 
 // Oyun kolu (standart düzen): 0 A, 1 B, 4 L, 5 R, 8 SELECT, 9 START, 12-15 yön; sol çubuk da yön
 const KOL = { 0: 'A', 1: 'B', 2: 'B', 3: 'A', 4: 'L', 5: 'R', 6: 'L', 7: 'R', 8: 'Select', 9: 'Start', 12: 'Up', 13: 'Down', 14: 'Left', 15: 'Right' };
-const kolOnceki = new Set();
+// Telefonda oyun kolu kapalı başlar: kimse ekrana dokunmadan oyuna tuş gitmesin. İsteyen menüden açar.
+let kolAcik = !dokunmatik || localStorage.getItem('frtr-kol') === '1';
+function kolYaz() { $('kolAc').hidden = !dokunmatik; $('kolAc').textContent = 'Oyun kolu: ' + (kolAcik ? 'açık' : 'kapalı'); }
+$('kolAc').addEventListener('click', () => { kolAcik = !kolAcik; localStorage.setItem('frtr-kol', kolAcik ? '1' : '0'); kolYaz(); });
+kolYaz();
+const kolOnceki = new Set(), kolHazir = new Map();
+// Bazı telefonlar parmak izi okuyucusunu ya da başka bir parçasını "oyun kolu" diye gösterir (uinput-fpc, goodix…): onları sayma.
+// Gerçek kol da ancak bir kez boşta (hiçbir tuşu basılı değilken) görüldükten sonra dinlenir.
+function kolGecerli(kol) {
+  if (!kol.connected || /uinput|fpc|goodix|finger|sensor|touch|virtual/i.test(kol.id)) return false;
+  if (!kolAcik || (dokunmatik && kol.mapping !== 'standard')) return false;
+  if (kolHazir.get(kol.index) === kol.id) return true;
+  if (kol.buttons.some(b => b.pressed) || kol.axes.slice(0, 2).some(a => Math.abs(a) > 0.3)) return false;
+  kolHazir.set(kol.index, kol.id);
+  return true;
+}
 function kolOku() {
   if (kopyaMod) return;   // misafirin oyunu yalnız telefondan gelen tuşlarla oynanır
   const simdi = new Set();
-  for (const kol of navigator.getGamepads ? navigator.getGamepads() : []) {
-    if (!kol) continue;
+  for (const kol of kollar()) {
+    if (!kol || !kolGecerli(kol)) continue;
     kol.buttons.forEach((b, i) => { if (b.pressed && KOL[i]) simdi.add(KOL[i]); });
     const [x, y] = kol.axes;
     if (x < -0.5) simdi.add('Left'); if (x > 0.5) simdi.add('Right');
@@ -903,14 +938,12 @@ function kolOku() {
   requestAnimationFrame(kolOku);
 }
 requestAnimationFrame(kolOku);
-addEventListener('gamepadconnected', () => { if ('ontouchstart' in window === false) $('pad').hidden = true; });
 
 // ------------------------------------------------------------------ 11. menü
 $('menuAc').addEventListener('click', () => $('menu').showModal());
 $('menuKapat').addEventListener('click', () => $('menu').close());
 // Tam ekran: telefonda odaya girince ve ilk dokunuşta kendiliğinden, her zaman ⛶ düğmesiyle. iPhone'da tarayıcı tam ekranı yok:
 // üst çubuk gizlenir (sayfa içi tam ekran) ve "Ana Ekrana Ekle" önerilir.
-const dokunmatik = matchMedia('(pointer: coarse)').matches;
 const tamEkranVar = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
 const tamEkranda = () => document.fullscreenElement || document.webkitFullscreenElement;
 let tamEkranKapatti = false;   // kullanıcı kendisi çıktıysa zorlama
