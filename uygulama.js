@@ -23,7 +23,7 @@ const KUTU = {
   IMZA: 'FRTR-ONLINE-KUTU', SURUM: 1,
   online: 0x14, ortakCins: 0x15, ortakVar: 0x16, benimCins: 0x17, ortakAd: 0x18, benimAd: 0x20, benimSayi: 0x28,
   savasta: 0x29, rakip: 0x2A, sayac: 0x2C, harita: 0x2E, partnerAktif: 0x30, esDahil: 0x31, rakipB: 0x32, ortakMon: 0x50,
-  benimKonum: 0xB4, ortakKonum: 0xBC, ortakDurum: 0xC3, KONUM_BOYUT: 8,   // x(2) y(2) harita(2) yön(1) durum(1)
+  benimKonum: 0xB4, ortakKonum: 0xBC, ortakDurum: 0xC3, KONUM_BOYUT: 8, misafirKur: 0xC8,   // x(2) y(2) harita(2) yön(1) durum(1)
 };
 const PARTI_OFS = 0x24284, PARTI_SAYI_OFS = 0x24029, MON_BOYUT = 100;   // vanilla gPlayerParty / gPlayerPartyCount
 
@@ -115,13 +115,28 @@ function iletiAl(m) {
     }
     $('davet').hidden = false;
     $('davetOyun').hidden = false;
-    oyunuBaslat();
+    if (rol !== 'ana' && !localStorage.getItem(dunyaAnahtari())) {
+      // misafir: önce ana oyuncunun dünyası (kayıt dosyası) gelir, sonra oyun açılır; oyun cinsiyet + isim sorup yanına ışınlar
+      dunyaBekle = true; misafirKur = 1;
+      durumYaz('Ortağının dünyası bekleniyor… (ortağının oyunu telefonunda AÇIK ve ekranda olmalı)');
+      if (ortakBagli) dunyaIste();
+    } else {
+      if (rol !== 'ana') misafirKur = 3;   // daha önce katıldı: kendi kaydıyla açılır, ortağın yanına ışınlanır
+      oyunuBaslat();
+    }
+  } else if (m.t === 'kayit-iste') {
+    kayitYolla(m);
+  } else if (m.t === 'kayit-yok') {
+    durumYaz('Ortağın oyunu henüz hiç KAYDEDİLMEMİŞ. Ortağın oyunda START → KAYDET yapsın; kendiliğinden tekrar denenecek.', 'hata');
+  } else if (m.t === 'kayit-parca') {
+    kayitParcaAl(m);
   } else if (m.t === 'baglanti-koptu') {
     ortakBagli = false; ortakDurumu(); konumYaz(null);
   } else if (m.t === 'hata') {
     durumYaz(m.mesaj, 'hata');
   } else if (m.t === 'ortak-geldi') {
     ortakBagli = true; ortakDurumu(); sonGonderim = 0;
+    if (dunyaBekle) dunyaIste();
   } else if (m.t === 'konum') {
     konumYaz(m.b);
   } else if (m.t === 'ortak-gitti') {
@@ -188,6 +203,70 @@ async function oyunuBaslat() {
   setInterval(konumYolla, 100);
 }
 
+// ------------------------------------------------------------------ 8a. misafir: ana oyuncunun dünyasına katılma
+// Ana oyuncu kayıt dosyasını (pil kaydı, 128 KB) parça parça yollar. Misafir onu kendi kayıt yuvasına yazar ve oyunu açar;
+// oyun "Devam et"ten sonra cinsiyet + isim sorar ve ana oyuncunun yanına ışınlar (kutu misafirKur, tr_qol.c TR_OnlineMisafirDene).
+let dunyaBekle = false, misafirKur = 0, dunyaZamanlayici = null, gelenParcalar = null;
+function dunyaAnahtari() { return 'frtr-dunya-' + oda + '-' + kayitYuvasi; }
+function dunyaIste() {
+  // eksik parçaları iste (ilk istekte hepsi); 4 sn'de ilerleme yoksa yeniden
+  const g = gelenParcalar;
+  const eksik = g ? [...Array(g.n).keys()].filter(i => g.p[i] === undefined) : null;
+  gonder({ t: 'kayit-iste', kimlik: g ? g.kimlik : null, eksik });
+  clearTimeout(dunyaZamanlayici);
+  dunyaZamanlayici = setTimeout(() => { if (dunyaBekle && ortakBagli) dunyaIste(); }, 4000);
+}
+let kayitOnbellek = null;
+const kayitSayac = window.__frtrKayit = { istek: 0, gonderilen: 0, alinan: 0 };   // hata ayıklama
+// kayıt dosyası çoğunlukla boş: göndermeden önce sıkıştır (128 KB -> genelde 20-40 KB)
+async function sikistir(b, ac) {
+  const akim = new Blob([b]).stream().pipeThrough(ac ? new DecompressionStream('deflate-raw') : new CompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(akim).arrayBuffer());
+}
+function b64(b) { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); }
+async function kayitYolla(m) {
+  kayitSayac.istek++;
+  if (!kayitOnbellek || !m || m.kimlik !== kayitOnbellek.kimlik || !Array.isArray(m.eksik)) {
+    const kayit = Module && Module.getSave && Module.getSave();
+    if (!kayit || !kayit.length) { gonder({ t: 'kayit-yok' }); return; }
+    const v = b64(await sikistir(new Uint8Array(kayit), false)), PARCA = 8000, n = Math.ceil(v.length / PARCA);
+    kayitOnbellek = { kimlik: Date.now() % 1e9, n, p: [...Array(n).keys()].map(i => v.slice(i * PARCA, (i + 1) * PARCA)) };
+    m = { eksik: [...Array(n).keys()] };
+  }
+  const o = kayitOnbellek;
+  kayitSayac.son = { istenenKimlik: m.kimlik, benimKimlik: o.kimlik, n: o.n, eksik: m.eksik && m.eksik.length };
+  // hepsi birden gider (arka plandaki sekmede zamanlayıcılar yavaşlar); aracılar sırayı karıştırsa da (kim, n) kümesi korur
+  // parça sayısı 'adet': 'n' adını bağlantı katmanı sıra numarası olarak kullanıyor
+  for (const i of m.eksik) if (i >= 0 && i < o.n) { gonder({ t: 'kayit-parca', kimlik: o.kimlik, i, adet: o.n, d: o.p[i] }); kayitSayac.gonderilen++; }
+}
+async function kayitParcaAl(m) {
+  if (!dunyaBekle) return;
+  if (!gelenParcalar || gelenParcalar.kimlik !== m.kimlik) gelenParcalar = { kimlik: m.kimlik, n: m.adet, p: [] };
+  gelenParcalar.p[m.i] = m.d;
+  kayitSayac.alinan++;
+  kayitSayac.son = { kimlik: gelenParcalar.kimlik, n: gelenParcalar.n, i: m.i, uzunluk: m.d && m.d.length };
+  clearTimeout(dunyaZamanlayici);   // ilerleme var: 4 sn sessizlikten sonra eksikleri iste
+  dunyaZamanlayici = setTimeout(() => { if (dunyaBekle && ortakBagli) dunyaIste(); }, 4000);
+  const tamam = gelenParcalar.p.filter(x => x !== undefined).length;
+  durumYaz('Ortağının dünyası alınıyor… %' + Math.round(100 * tamam / gelenParcalar.n));
+  if (tamam < gelenParcalar.n) return;
+  const s = atob(gelenParcalar.p.join('')), z = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) z[i] = s.charCodeAt(i);
+  const u = await sikistir(z, true);
+  gelenParcalar = null; dunyaBekle = false; clearTimeout(dunyaZamanlayici);
+  await depoKoy('kayit-' + kayitYuvasi, u);
+  durumYaz('Ortağının dünyası geldi. "Devam et" de; sonra kendini tanıt.');
+  oyunuBaslat();
+}
+function misafirKutuya(u8, k) {
+  if (!misafirKur) return;
+  const deger = u8[k + KUTU.misafirKur];
+  if (deger === 9) {   // oyun kurulumu bitirdi
+    if (misafirKur === 1) localStorage.setItem(dunyaAnahtari(), '1');
+    misafirKur = 0;
+  } else if (deger !== 2 && deger !== 4 && deger !== 8) u8[k + KUTU.misafirKur] = misafirKur;   // 2/4/8: oyun işliyor
+}
+
 // ------------------------------------------------------------------ 8b. ortağın karakteri: konum alışverişi (saniyede 10 kez)
 // Oyun kendi konumunu kutu+0xB4'e yazar; biz onu ortağa yollarız, ortağınkini kutu+0xBC'ye koyarız. Oyun ortağı aynı haritadaysa
 // RED/LEAF görünümlü ayrı bir kişi olarak çizer ve yürütür (tr_qol.c TR_OnlineGolge).
@@ -251,6 +330,7 @@ function esitle() {
   const k = ewram + KUTU.EWRAM_OFS;
   if (tekBasina) { u8[k + KUTU.online] = 0; return; }
   if (sonOrtak && ortakBagli) kutuyaYazOrtak(sonOrtak);   // oyun yeniden başlasa da kutu dolu kalsın
+  misafirKutuya(u8, k);
   const partnerAktif = u8[k + KUTU.partnerAktif];
   if (!partnerAktif) {   // savaşta 2. yuva ortağın POKéMON'u; o sırada partimizi göndermeyiz
     const sayi = Math.min(6, u8[ewram + PARTI_SAYI_OFS]);

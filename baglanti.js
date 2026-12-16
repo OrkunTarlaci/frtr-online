@@ -45,6 +45,9 @@ export class SunucuAg {
   gonder(m) { if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m)); }
 }
 
+// ortaklar arasında taşınan oyun iletileri (oda/bağlantı iletileri ayrı işlenir)
+const GECEN = new Set(['veri', 'konum', 'kayit-iste', 'kayit-yok', 'kayit-parca']);
+
 // ------------------------------------------------------------------ MQTT 3.1.1 (WebSocket üzerinden, yalnız gereken kadar: QoS 0)
 const yaziKod = new TextEncoder(), yaziCoz = new TextDecoder();
 function uzunluk(n) { const o = []; do { let b = n % 128; n = Math.floor(n / 128); if (n > 0) b |= 128; o.push(b); } while (n > 0); return o; }
@@ -148,7 +151,7 @@ export class MqttAg {
     const ileti = { ...m, kim: this.kim, n: ++this.sira };
     for (const b of this.baglar) b.yayinla(this.ortakKutu(), ileti);
   }
-  gonder(m) { if (m.t === 'veri' || m.t === 'konum') this.yolla(m); }
+  gonder(m) { if (GECEN.has(m.t)) this.yolla(m); }
   nabizAt() {
     if (!this.oda) return;
     if (this.rol === 'misafir' && !this.ortakVar) this.yolla({ t: 'merhaba' });
@@ -160,10 +163,14 @@ export class MqttAg {
   }
   gelen(konu, m) {
     if (konu !== this.benimKutu() || !m || typeof m.kim !== 'string' || m.kim === this.kim) return;
-    // aynı ileti birkaç aracıdan gelir: (kim, n) bir kez işlenir
-    const son = this.gorulen.get(m.kim) || 0;
-    if (typeof m.n !== 'number' || m.n <= son) return;
-    this.gorulen.set(m.kim, m.n);
+    // aynı ileti birkaç aracıdan gelir: (kim, n) bir kez işlenir. Aracılar iletileri farklı sırayla getirebilir, bu yüzden
+    // "en büyük n" değil, son görülen n'lerin kümesi tutulur (yoksa geç gelen küçük n'li ileti kaybolur)
+    if (typeof m.n !== 'number') return;
+    let g = this.gorulen.get(m.kim);
+    if (!g) { g = { kume: new Set(), alt: 0 }; this.gorulen.set(m.kim, g); }
+    if (m.n <= g.alt || g.kume.has(m.n)) return;
+    g.kume.add(m.n);
+    if (g.kume.size > 400) { const en = Math.min(...g.kume); g.kume.delete(en); g.alt = Math.max(g.alt, en); }
     if (m.kime && m.kime !== this.kim) return;   // başkasına yazılmış (ör. "oda dolu")
     if (this.ortakKim && m.kim !== this.ortakKim) {
       // oda dolu: başka biri. Eski ortak 15 sn'dir sessizse (sayfayı yeniledi) yenisini kabul et.
@@ -177,7 +184,7 @@ export class MqttAg {
       this.alici({ t: 'ortak-geldi' });
       if (this.rol === 'ana') this.yolla({ t: 'merhaba' });
     }
-    if (m.t === 'veri' || m.t === 'konum') this.alici(m);
+    if (GECEN.has(m.t)) this.alici(m);
   }
 }
 
