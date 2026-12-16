@@ -1,0 +1,4 @@
+Bu klasördeki mgba.js, mgba.wasm, mgba.data, mgba.wrapper.js dosyaları @thenick775/mgba-wasm 2.7.1 paketinden değiştirilmeden alındı.
+mGBA (c) Jeffrey Pfau ve katkıda bulunanlar — Mozilla Public License 2.0: https://mozilla.org/MPL/2.0/
+Kaynak: https://github.com/thenick775/mgba/tree/feature/wasm  ·  npm: https://www.npmjs.com/package/@thenick775/mgba-wasm
+Güncellemek için: npm pack @thenick775/mgba-wasm ve package/dist içindeki dört dosyayı buraya kopyala.
