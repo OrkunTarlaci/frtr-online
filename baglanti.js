@@ -42,13 +42,14 @@ export class SunucuAg {
   }
   async kur() { await this.baglan(); this.gonder({ t: 'kur' }); }
   async katil(kod) { await this.baglan(); this.gonder({ t: 'katil', kod }); }
+  async yenidenKur(kod) { return this.katil(kod); }   // sunucu odada ana yoksa bizi ana yapar
   gonder(m) { if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m)); }
 }
 
 // ortaklar arasında taşınan oyun iletileri (oda/bağlantı iletileri ayrı işlenir)
 // uzak oyun (telefonda oyun dosyası yok): 'uzak-iste' telefon -> ana, 'rtc' görüntü bağlantısı kurulumu, 'kare' yedek görüntü,
 // 'tus' telefonun basılı tuşları, 'uzak-durum' ana -> telefon bilgi yazısı
-const GECEN = new Set(['veri', 'konum', 'kayit-iste', 'kayit-yok', 'kayit-parca', 'kayit-hata', 'uzak-iste', 'rtc', 'kare', 'tus', 'uzak-durum']);
+const GECEN = new Set(['veri', 'konum', 'kayit-iste', 'kayit-yok', 'kayit-parca', 'kayit-hata', 'uzak-iste', 'rtc', 'kare', 'tus', 'uzak-durum', 'uzak-reset']);
 
 // ------------------------------------------------------------------ MQTT 3.1.1 (WebSocket üzerinden, yalnız gereken kadar: QoS 0)
 const yaziKod = new TextEncoder(), yaziCoz = new TextDecoder();
@@ -143,6 +144,11 @@ export class MqttAg {
     this.basla(kod, 'misafir');
     this.yolla({ t: 'merhaba' });
   }
+  async yenidenKur(kod) {   // ana oyuncu sayfayı yeniledi: aynı odayı yeniden aç
+    await this.hazirBekle();
+    this.basla(kod, 'ana');
+    this.yolla({ t: 'merhaba' });
+  }
   basla(kod, rol) {
     this.oda = kod; this.rol = rol; this.ortakKim = null; this.ortakVar = false;
     for (const b of this.baglar) b.abone(this.benimKutu());
@@ -175,8 +181,10 @@ export class MqttAg {
     if (g.kume.size > 400) { const en = Math.min(...g.kume); g.kume.delete(en); g.alt = Math.max(g.alt, en); }
     if (m.kime && m.kime !== this.kim) return;   // başkasına yazılmış (ör. "oda dolu")
     if (this.ortakKim && m.kim !== this.ortakKim) {
+      // misafirin kutusuna yalnız ana oyuncu yazar: yeni biri = ana oyuncu sayfasını yeniledi, hemen kabul et
+      if (this.rol === 'misafir') this.ortakVar = false;
       // oda dolu: başka biri. Eski ortak 15 sn'dir sessizse (sayfayı yeniledi) yenisini kabul et.
-      if (this.ortakVar) { if (this.rol === 'ana' && m.t === 'merhaba') this.yolla({ t: 'dolu', kime: m.kim }); return; }
+      else if (this.ortakVar) { if (this.rol === 'ana' && m.t === 'merhaba') this.yolla({ t: 'dolu', kime: m.kim }); return; }
     }
     if (m.t === 'dolu') { this.alici({ t: 'hata', mesaj: 'Oda dolu (en çok 2 kişi).' }); return; }
     this.ortakKim = m.kim;

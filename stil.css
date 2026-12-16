@@ -79,3 +79,24 @@ dialog#menu h2 { margin-top: 0; }
 body.kopya #durum, body.kopya #pad, body.kopya #ortakSavas, body.kopya #giris { display: none !important; }
 body.kopya #oyun { padding: 0; height: 100vh; }
 body.kopya #ekranKap { padding: 0; }
+
+/* telefon yan tutulunca (2026-12-16): tuşlar ekranın iki yanına geçer, oyun ortada görünür (önceden görüntüye yer kalmıyordu) */
+@media (orientation: landscape) and (max-height: 520px) {
+  #oyun { position: relative; }
+  #durum { padding: .15rem .75rem; font-size: .8rem; }
+  #menuAc { font-size: 1.2rem; }
+  #ekranKap { padding: 0; }
+  #ekran, #uzakVideo, #uzakResim { width: auto; height: 100%; max-width: 100%; aspect-ratio: 3 / 2; }
+  #pad { position: absolute; inset: 2.2rem env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); padding: .4rem .6rem; background: none; pointer-events: none; }
+  #pad button { pointer-events: auto; opacity: .85; }
+  #pad .omuz button { width: 5.5rem; height: 2.1rem; }
+  #pad .alt-pad { position: absolute; left: .6rem; right: .6rem; bottom: 2.9rem; align-items: flex-end; }
+  #yon { width: 8.4rem; height: 8.4rem; }
+  #yon .y { width: 2.8rem; height: 2.8rem; }
+  #yon .u, #yon .d { left: 2.8rem; } #yon .l, #yon .r { top: 2.8rem; }
+  #ab { width: 7.6rem; height: 6.2rem; }
+  #ab button { width: 3.5rem; height: 3.5rem; }
+  #pad .secim { position: absolute; left: .6rem; right: .6rem; bottom: .5rem; justify-content: space-between; }
+  #pad .secim button { width: 5.5rem; }
+  body.kopya #ekran { width: 100%; }
+}

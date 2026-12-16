@@ -121,7 +121,7 @@ function agGonder(nesne) { if (ag) ag.gonder(nesne); }   // her zaman internette
 function iletiAl(m) {
   if (uzakIstemci) return uzakIstemciIleti(m);
   if (rol === 'ana' || m.t === 'oda') {
-    if (m.t === 'uzak-iste' || m.t === 'rtc' || m.t === 'tus') return uzakAnaIleti(m);
+    if (m.t === 'uzak-iste' || m.t === 'rtc' || m.t === 'tus' || m.t === 'uzak-reset') return uzakAnaIleti(m);
     if (yerelAg) {   // misafirin oyunu bu bilgisayarda: internetteki ortak yalnız ekran + tuş
       if (m.t === 'ortak-gitti' || m.t === 'baglanti-koptu') return uzakAnaIleti(m);
       if (m.t !== 'oda' && m.t !== 'hata') return;
@@ -203,6 +203,7 @@ function romHazirMi() {
 function ortakDurumu() {
   const o = $('ortakBilgi');
   if (tekBasina) { o.textContent = 'Tek başına'; o.className = ''; return; }
+  if (uzakIstemci) { o.textContent = ortakBagli ? 'Ortağının dünyasındasın' : 'Ortak bekleniyor…'; o.className = ortakBagli ? 'bagli' : ''; return; }
   if (!ortakBagli) { o.textContent = oda ? 'Ortak bekleniyor… (kod: ' + oda + ')' : 'Bağlantı yok'; o.className = ''; return; }
   o.textContent = sonOrtak ? 'Ortak: ' + adCoz(sonOrtak.ad) + (sonOrtak.mon ? '' : ' (POKéMON\'u yok)') : 'Ortak bağlandı';
   o.className = 'bagli';
@@ -214,6 +215,31 @@ function ortakDurumu() {
 }
 
 // ------------------------------------------------------------------ 8. emülatör
+// oyunu yeniden başlat: sayfa yenilenir, aynı odaya kendiliğinden dönülür (mGBA'nın quickReload / loadGame'i çalışırken
+// oyunu güvenilir sıfırlamadı). Son kayıt tarayıcıda durur; misafir kendiliğinden oyuna girip ortağının yanına ışınlanır.
+async function kaydiHemenSakla() {   // emülatörün son kaydını beklemeden tarayıcıya yaz (sayfa yenilenmeden önce)
+  const s = Module && Module.getSave && Module.getSave();
+  if (s) await depoKoy('kayit-' + kayitYuvasi, new Uint8Array(s));
+  return !!s;
+}
+async function oyunuSifirla() {
+  await kaydiHemenSakla();
+  if (tekBasina) sessionStorage.setItem('frtr-geri', JSON.stringify({ tek: true }));
+  else if (oda) sessionStorage.setItem('frtr-geri', JSON.stringify({ oda, ana: rol === 'ana' }));
+  location.reload();
+}
+async function geriDon() {   // yenilemeden sonra: aynı odaya dön
+  const g = JSON.parse(sessionStorage.getItem('frtr-geri') || 'null');
+  sessionStorage.removeItem('frtr-geri');
+  if (!g || !romBaytlari) return;
+  if (g.tek) { tekBasina = true; oyunuBaslat(); return; }
+  try {
+    durumYaz('Odaya geri dönülüyor…');
+    const a = await agAl();
+    if (g.ana) await a.yenidenKur(g.oda);
+    else { $('kodGir').value = g.oda; await a.katil(g.oda); }
+  } catch (e) { durumYaz(e.message, 'hata'); }
+}
 async function oyunuBaslat() {
   if (Module) return;
   $('giris').hidden = true;
@@ -232,6 +258,10 @@ async function oyunuBaslat() {
   Module.addCoreCallbacks({
     saveDataUpdatedCallback: () => { const s = Module.getSave(); if (s) depoKoy('kayit-' + kayitYuvasi, new Uint8Array(s)); },
   });
+  // mGBA kendiliğinden "anlık durum" saklar ve açılışta kayıt dosyası yerine onu yükler. Dosyanın adı ROM adından geldiği için
+  // aynı tarayıcıdaki iki oyun birbirinin durumunu yüklüyordu (misafir "RED" oluyordu, yeniden başlatma da işlemiyordu): kapat.
+  Module.setCoreSettings({ autoSaveStateEnable: false, restoreAutoSaveStateOnLoad: false });
+  for (const d of Module.FS.readdir('/autosave')) if (d.endsWith('.ss')) try { Module.FS.unlink('/autosave/' + d); } catch (e) { /* yok */ }
   Module.loadGame(romYolu, kayitYolu);
   Module.toggleInput(false);   // klavyeyi biz yönetiyoruz (oda kodu kutusu vb. ile çakışmasın)
   if (kopyaMod) try { Module.setVolume(0); } catch (e) { /* yok */ }   // iki oyunun sesi üst üste binmesin
@@ -314,9 +344,22 @@ async function kayitParcaAl(m) {
   durumYaz('Ortağının dünyası geldi. "Devam et" de; sonra kendini tanıt.');
   oyunuBaslat();
 }
+let otoBaslangic = 0, otoSonA = 0;
 function misafirKutuya(u8, k) {
   if (!misafirKur) return;
   const deger = u8[k + KUTU.misafirKur];
+  // başlık ekranı, "DEVAM ET" ve "Previously on your quest" özetini kendiliğinden geç (A: başlık/menü seçimi/özette sonraki sahne):
+  // misafir doğrudan "kendini tanıt" sorusuna gelsin. İlk girişte betik başlayınca (2) durur; en çok 2 dakika dener.
+  // 4: yeniden girişte "ortağının yanına gidiyorsun" yazısı (soru yok) — onu da geç
+  if ((deger === 0 || deger === 1 || deger === 3 || deger === 4) && Module) {
+    const simdi = performance.now();
+    if (!otoBaslangic) otoBaslangic = simdi;
+    if (simdi - otoBaslangic < 120000 && simdi - otoSonA > 1300) {
+      otoSonA = simdi;
+      Module.buttonPress('A');
+      setTimeout(() => { if (!(basili.get('A') > 0)) Module.buttonUnpress('A'); }, 120);
+    }
+  }
   if (deger === 9) {   // oyun kurulumu bitirdi
     if (misafirKur === 1) localStorage.setItem(dunyaAnahtari(), '1');
     misafirKur = 0;
@@ -375,6 +418,8 @@ function uzakAnaIleti(m) {
       uzakPcAna.setRemoteDescription(m.sdp).catch(() => kareAkisiBaslat());
   } else if (m.t === 'tus') {
     if (m.o === uzakOturumAna) uzakTusUygula(m);
+  } else if (m.t === 'uzak-reset') {   // telefon "Oyunu yeniden başlat" dedi: misafirin oyununu (çerçeveyi) yenile
+    if (m.o === uzakOturumAna && uzakCerceve) uzakCerceveYenile();
   } else if (m.t === 'ortak-gitti' || m.t === 'baglanti-koptu') {
     uzakYayinDurdur();   // telefon gitti; misafirin oyunu çalışmayı sürdürür, telefon dönünce görüntü yeniden başlar
     uzakOturumAna = null;
@@ -395,11 +440,20 @@ function uzakCerceveKur() {
   document.body.append(panel);
   agGonder({ t: 'uzak-durum', yazi: 'Oyunun ortağının bilgisayarında açılıyor…' });
 }
-function cerceveTuvali() {   // misafirin oyunu açılınca onun ekran tuvali
+async function uzakCerceveYenile() {
+  try { await uzakCerceve.contentWindow.frtrOnline.kaydiSakla(); } catch (e) { /* çerçeve hazır değil */ }
+  const eskiBelge = uzakCerceve.contentDocument;
+  uzakYayinDurdur();
+  clearInterval(kopyaDongu); kopyaTuval = null; uzakAkis = null;   // yeni sayfanın tuvalinden yeniden kopyalanacak
+  agGonder({ t: 'uzak-durum', yazi: 'Oyunun yeniden başlıyor…' });
+  uzakCerceve.contentWindow.location.reload();
+  uzakYayinBaslat(eskiBelge);
+}
+function cerceveTuvali(eskiBelge) {   // misafirin oyunu açılınca onun ekran tuvali (yenilendiyse yeni sayfanınki)
   return new Promise(ok => {
     const bak = () => {
       try {
-        const w = uzakCerceve && uzakCerceve.contentWindow, c = w && w.document.getElementById('ekran');
+        const w = uzakCerceve && uzakCerceve.contentDocument !== eskiBelge && uzakCerceve.contentWindow, c = w && w.document.getElementById('ekran');
         if (c && w.frtrOnline && w.frtrOnline.calisiyor()) return ok(c);
       } catch (e) { /* çerçeve yükleniyor */ }
       setTimeout(bak, 400);
@@ -407,11 +461,11 @@ function cerceveTuvali() {   // misafirin oyunu açılınca onun ekran tuvali
     bak();
   });
 }
-async function uzakYayinBaslat() {
+async function uzakYayinBaslat(eskiBelge) {
   uzakYayinDurdur();
   const oturum = uzakOturumAna;
   uzakTusSira = 0;
-  const tuval = await cerceveTuvali();
+  const tuval = await cerceveTuvali(eskiBelge);
   if (oturum !== uzakOturumAna) return;
   if (!kopyaTuval) {
     // emülatörün WebGL tuvalinden doğrudan akış her tarayıcıda kare vermiyor: saniyede 30 kez düz (2D) bir tuvale kopyala
@@ -715,6 +769,19 @@ $('padGoster').addEventListener('click', () => {
   if (p.classList.contains('oto')) { p.classList.remove('oto'); p.hidden = false; } else p.hidden = !p.hidden;
   $('menu').close();
 });
+// oyunu yeniden başlat (reset): kayıt silinmez, oyun başlık ekranından açılır
+$('sifirla').addEventListener('click', () => {
+  $('menu').close();
+  if (!confirm('Oyun yeniden başlasın mı? Kaydetmediğin ilerleme gider.')) return;
+  if (uzakIstemci) agGonder({ t: 'uzak-reset', o: uzakOturum });
+  else oyunuSifirla();
+});
+// giriş ekranına dön: oyun sayfadan kalkar (kayıtlar tarayıcıda kalır)
+$('cikis').addEventListener('click', () => {
+  $('menu').close();
+  if (!confirm('Oyundan çıkıp giriş ekranına dönülsün mü? Kaydetmediğin ilerleme gider.')) return;
+  location.href = location.pathname;
+});
 $('kaydiIndir').addEventListener('click', () => {
   const s = Module && Module.getSave();
   if (!s) return alert('Henüz kayıt yok: oyunun içinden KAYDET.');
@@ -753,7 +820,7 @@ const sonOda = davetKodu || localStorage.getItem('frtr-son-oda');
 if (sonOda) $('kodGir').value = sonOda.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
 if (davetKodu) durumYaz('Davet kodu hazır: oyun dosyan seçili değilse önce onu seç, sonra "Katıl"a bas.');
 if (matchMedia('(hover: hover) and (min-width: 900px)').matches) $('pad').classList.add('oto');
-if (kopyaMod) kopyaBaslat(); else romHazirla();
+if (kopyaMod) kopyaBaslat(); else romHazirla().then(geriDon);
 
 // geliştirici için: tarayıcı konsolunda frtrOnline.durum() kutunun yerini ve içeriğini gösterir
 window.frtrOnline = {
@@ -776,10 +843,21 @@ window.frtrOnline = {
   },
   bas, birak,
   calisiyor: () => !!Module,
+  kaydiSakla: () => kaydiHemenSakla(),
+  // hata ayıklama: emülatörün kayıt dosyasında bir bayt dizisi kaç kez geçiyor (ör. ad "AB" = [0xBB,0xBC,0xFF])
+  kayittaAra(dizi) {
+    const b = Module && Module.getSave && Module.getSave();
+    if (!b) return null;
+    let n = 0;
+    for (let i = 0; i + dizi.length <= b.length; i++) if (dizi.every((x, j) => b[i + j] === x)) n++;
+    return n;
+  },
+
   // uzak oyun durumu (hata ayıklama)
   uzak: () => ({ oturumAna: uzakOturumAna, pcAna: uzakPcAna && uzakPcAna.connectionState, sinyalAna: uzakPcAna && uzakPcAna.signalingState,
     resimAkisi: !!kareZamanlayici, cerceve: !!uzakCerceve, oturum: uzakIstemci ? uzakOturum : null, pc: uzakPc && uzakPc.connectionState,
-    kanal: uzakKanal && uzakKanal.readyState, sonGoruntu: sonGoruntu ? Date.now() - sonGoruntu : null }),
+    kanal: uzakKanal && uzakKanal.readyState, sonGoruntu: sonGoruntu ? Date.now() - sonGoruntu : null,
+    misafirKur, dunyaBekle, otoSure: otoBaslangic ? Math.round(performance.now() - otoBaslangic) : 0, ewram }),
   uzakYedekDene: () => { kareAkisiBaslat(); return !!kareZamanlayici; },   // test: yedek resim akışını elle başlat
   async uzakIst() {
     const pc = uzakPc || uzakPcAna, r = [];
