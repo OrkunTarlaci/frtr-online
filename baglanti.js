@@ -1,6 +1,6 @@
 // FireRed TR Online — iki oyuncuyu buluşturan bağlantı (2026-12-16).
 //
-// İki yol, aynı iletilerle ({t:'oda'|'ortak-geldi'|'ortak-gitti'|'veri'|'hata', ...}):
+// İki yol, aynı iletilerle ({t:'oda'|'ortak-geldi'|'ortak-gitti'|'veri'|'konum'|'hata', ...}):
 //  - SunucuAg: sayfayı online/sunucu.js veriyorsa onun /ag WebSocket aktarıcısı (evde, aynı ağda).
 //  - MqttAg:   sayfa sabit bir barındırmadaysa (GitHub Pages) herkese açık, ücretsiz MQTT aracıları (broker) üzerinden.
 //              Hiçbir bilgisayarın açık kalması gerekmez. Tek aracı engellenirse ya da çökerse diye AYNI ANDA birkaç aracıya
@@ -148,7 +148,7 @@ export class MqttAg {
     const ileti = { ...m, kim: this.kim, n: ++this.sira };
     for (const b of this.baglar) b.yayinla(this.ortakKutu(), ileti);
   }
-  gonder(m) { if (m.t === 'veri') this.yolla(m); }
+  gonder(m) { if (m.t === 'veri' || m.t === 'konum') this.yolla(m); }
   nabizAt() {
     if (!this.oda) return;
     if (this.rol === 'misafir' && !this.ortakVar) this.yolla({ t: 'merhaba' });
@@ -177,7 +177,7 @@ export class MqttAg {
       this.alici({ t: 'ortak-geldi' });
       if (this.rol === 'ana') this.yolla({ t: 'merhaba' });
     }
-    if (m.t === 'veri') this.alici(m);
+    if (m.t === 'veri' || m.t === 'konum') this.alici(m);
   }
 }
 

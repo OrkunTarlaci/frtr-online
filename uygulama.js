@@ -23,6 +23,7 @@ const KUTU = {
   IMZA: 'FRTR-ONLINE-KUTU', SURUM: 1,
   online: 0x14, ortakCins: 0x15, ortakVar: 0x16, benimCins: 0x17, ortakAd: 0x18, benimAd: 0x20, benimSayi: 0x28,
   savasta: 0x29, rakip: 0x2A, sayac: 0x2C, harita: 0x2E, partnerAktif: 0x30, esDahil: 0x31, rakipB: 0x32, ortakMon: 0x50,
+  benimKonum: 0xB4, ortakKonum: 0xBC, ortakDurum: 0xC3, KONUM_BOYUT: 8,   // x(2) y(2) harita(2) yön(1) durum(1)
 };
 const PARTI_OFS = 0x24284, PARTI_SAYI_OFS = 0x24029, MON_BOYUT = 100;   // vanilla gPlayerParty / gPlayerPartyCount
 
@@ -116,13 +117,15 @@ function iletiAl(m) {
     $('davetOyun').hidden = false;
     oyunuBaslat();
   } else if (m.t === 'baglanti-koptu') {
-    ortakBagli = false; ortakDurumu();
+    ortakBagli = false; ortakDurumu(); konumYaz(null);
   } else if (m.t === 'hata') {
     durumYaz(m.mesaj, 'hata');
   } else if (m.t === 'ortak-geldi') {
     ortakBagli = true; ortakDurumu(); sonGonderim = 0;
+  } else if (m.t === 'konum') {
+    konumYaz(m.b);
   } else if (m.t === 'ortak-gitti') {
-    ortakBagli = false; sonOrtak = null; ortakDurumu(); kutuyaYazOnline(0);
+    ortakBagli = false; sonOrtak = null; ortakDurumu(); kutuyaYazOnline(0); konumYaz(null);
   } else if (m.t === 'veri') {
     ortakBagli = true; sonOrtak = m; ortakDurumu(); kutuyaYazOrtak(m);
   }
@@ -182,6 +185,29 @@ async function oyunuBaslat() {
   Module.loadGame(romYolu, kayitYolu);
   Module.toggleInput(false);   // klavyeyi biz yönetiyoruz (oda kodu kutusu vb. ile çakışmasın)
   setInterval(esitle, 400);
+  setInterval(konumYolla, 100);
+}
+
+// ------------------------------------------------------------------ 8b. ortağın karakteri: konum alışverişi (saniyede 10 kez)
+// Oyun kendi konumunu kutu+0xB4'e yazar; biz onu ortağa yollarız, ortağınkini kutu+0xBC'ye koyarız. Oyun ortağı aynı haritadaysa
+// RED/LEAF görünümlü ayrı bir kişi olarak çizer ve yürütür (tr_qol.c TR_OnlineGolge).
+let sonKonum = '', sonKonumZamani = 0;
+function konumYolla() {
+  const u8 = bellek();
+  if (!u8 || ewram < 0 || tekBasina || !ortakBagli) return;
+  const k = ewram + KUTU.EWRAM_OFS;
+  const b = Array.from(u8.slice(k + KUTU.benimKonum, k + KUTU.benimKonum + KUTU.KONUM_BOYUT));
+  const metin = b.join(','), simdi = Date.now();
+  if (metin === sonKonum && simdi - sonKonumZamani < 2000) return;
+  sonKonum = metin; sonKonumZamani = simdi;
+  gonder({ t: 'konum', b });
+}
+function konumYaz(b) {
+  const u8 = bellek();
+  if (!u8 || ewram < 0) return;
+  const k = ewram + KUTU.EWRAM_OFS;
+  if (!b || b.length !== KUTU.KONUM_BOYUT) { u8[k + KUTU.ortakDurum] = 0; return; }
+  u8.set(b.map(x => x & 0xFF), k + KUTU.ortakKonum);
 }
 
 // ------------------------------------------------------------------ 9. posta kutusu
@@ -373,6 +399,12 @@ romHazirla();
 
 // geliştirici için: tarayıcı konsolunda frtrOnline.durum() kutunun yerini ve içeriğini gösterir
 window.frtrOnline = {
+  // hata ayıklama: oyunun EWRAM'inden (0x02000000-0x0203FFFF) bayt oku, ör. frtrOnline.bayt(0x02036e38, 36*16)
+  bayt(adr, n = 16) {
+    const u8 = bellek();
+    if (!u8 || ewram < 0 || adr < 0x02000000 || adr + n > 0x02040000) return null;
+    return Array.from(u8.slice(ewram + adr - 0x02000000, ewram + adr - 0x02000000 + n));
+  },
   durum() {
     const u8 = bellek();
     if (!u8 || ewram < 0) return { bulundu: false, bellek: !!u8 };
@@ -380,7 +412,8 @@ window.frtrOnline = {
     return { bulundu: true, ewram, online: u8[k + KUTU.online], benimAd: adCoz(u8.slice(k + KUTU.benimAd, k + KUTU.benimAd + 8)),
       ortakAd: adCoz(u8.slice(k + KUTU.ortakAd, k + KUTU.ortakAd + 8)), ortakVar: u8[k + KUTU.ortakVar], savasta: u8[k + KUTU.savasta],
       partnerAktif: u8[k + KUTU.partnerAktif], esDahil: u8[k + KUTU.esDahil], sayac: u8[k + KUTU.sayac] | (u8[k + KUTU.sayac + 1] << 8),
-      partiSayisi: u8[ewram + PARTI_SAYI_OFS], oda, rol, ortakBagli, ortakMonVar: !!(sonOrtak && sonOrtak.mon),
+      partiSayisi: u8[ewram + PARTI_SAYI_OFS],
+      benimKonum: Array.from(u8.slice(k + KUTU.benimKonum, k + KUTU.benimKonum + 8)), ortakKonum: Array.from(u8.slice(k + KUTU.ortakKonum, k + KUTU.ortakKonum + 8)), oda, rol, ortakBagli, ortakMonVar: !!(sonOrtak && sonOrtak.mon),
       baglanti: ag ? (ag.baglar ? ag.baglar.map(b => b.url.split('/')[2] + (b.hazir ? ' bağlı' : ' yok')) : 'evdeki sunucu') : 'yok' };
   },
   bas, birak,
