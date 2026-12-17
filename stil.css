@@ -109,3 +109,8 @@ body.tam #ortakSavas { position: absolute; top: 0; left: 0; z-index: 2; border-r
 body.tam #oyun { position: relative; }
 body.tam #ekranKap { padding: 0; }
 @media (orientation: landscape) and (max-height: 520px) { body.tam #pad { inset: .4rem env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); } body.tam #pad .omuz { margin-top: 1.8rem; } }
+
+/* ortak savaş / ortak sahne (2026-12-17): öteki oyuncunun ekranı kendi ekranının üstünde */
+#izleEkran { position: absolute; inset: 0; margin: auto; image-rendering: pixelated; width: 100%; height: 100%; object-fit: contain; display: block; background: #000; z-index: 2; }
+#izleYazi { position: absolute; left: 50%; top: .6rem; transform: translateX(-50%); max-width: 92%; padding: .45rem .8rem; border-radius: 10px; background: rgba(20, 32, 48, .92); color: #fff; font-size: .9rem; text-align: center; z-index: 3; pointer-events: none; }
+#izleYazi:empty { display: none; }

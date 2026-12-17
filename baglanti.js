@@ -49,7 +49,8 @@ export class SunucuAg {
 // ortaklar arasında taşınan oyun iletileri (oda/bağlantı iletileri ayrı işlenir)
 // uzak oyun (telefonda oyun dosyası yok): 'uzak-iste' telefon -> ana, 'rtc' görüntü bağlantısı kurulumu, 'kare' yedek görüntü,
 // 'tus' telefonun basılı tuşları, 'uzak-durum' ana -> telefon bilgi yazısı
-const GECEN = new Set(['veri', 'konum', 'kayit-iste', 'kayit-yok', 'kayit-parca', 'kayit-hata', 'uzak-iste', 'rtc', 'kare', 'tus', 'uzak-durum', 'uzak-reset']);
+const GECEN = new Set(['veri', 'konum', 'kayit-iste', 'kayit-yok', 'kayit-parca', 'kayit-hata', 'uzak-iste', 'rtc', 'kare', 'tus', 'uzak-durum', 'uzak-reset',
+  'goster', 'izle', 'sonuc', 'hikaye', 'tamam', 'irtc']);
 
 // ------------------------------------------------------------------ MQTT 3.1.1 (WebSocket üzerinden, yalnız gereken kadar: QoS 0)
 const yaziKod = new TextEncoder(), yaziCoz = new TextDecoder();
