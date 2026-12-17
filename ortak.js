@@ -206,6 +206,15 @@ export function ortakKur(e) {
   };
 }
 
+// görüntü göndericisi: bit hızı yüksek, çözünürlük düşürülmez (bağlantı zayıflarsa kare atlar ama bulanıklaşmaz)
+export function keskinGonder(pc, iz, akis) {
+  let tr;
+  try { tr = pc.addTransceiver(iz, { direction: 'sendonly', streams: [akis], sendEncodings: [{ maxBitrate: 3000000 }] }); }
+  catch (e) { return pc.addTrack(iz, akis); }
+  try { const p = tr.sender.getParameters(); p.degradationPreference = 'maintain-resolution'; tr.sender.setParameters(p).catch(() => {}); } catch (e) { /* eski tarayıcı */ }
+  return tr.sender;
+}
+
 // ------------------------------------------------------------------ iki ayrı cihaz: ekranı WebRTC ile göster
 // Yalnız izlenirken kurulur; 8 sn'de görüntü gelmezse izleyen kendi oyununa döner (o savaşta yerine oyun seçer).
 export function ekranBaglantisi(gonder, tuval, video, vazgec) {
@@ -222,12 +231,13 @@ export function ekranBaglantisi(gonder, tuval, video, vazgec) {
       if (pc) pc.close();
       if (!akis) {
         const c = document.createElement('canvas'), x = c.getContext('2d');
-        c.width = 240; c.height = 160;
-        dongu = setInterval(() => { if (pc) x.drawImage(tuval(), 0, 0, 240, 160); }, 33);
+        c.width = 720; c.height = 480;   // 3 kat, piksel piksel: öteki cihazda net görünsün
+        dongu = setInterval(() => { if (pc) { x.imageSmoothingEnabled = false; x.drawImage(tuval(), 0, 0, 720, 480); } }, 33);
         akis = c.captureStream(30);
+        for (const t of akis.getVideoTracks()) t.contentHint = 'detail';
       }
       const p = pc = new RTCPeerConnection({ iceServers: BUZ });
-      for (const t of akis.getVideoTracks()) p.addTrack(t, akis);
+      for (const t of akis.getVideoTracks()) keskinGonder(p, t, akis);
       await p.setLocalDescription(await p.createOffer());
       await bekle(p);
       gonder({ t: 'irtc', tur: 'teklif', sdp: p.localDescription.toJSON() });

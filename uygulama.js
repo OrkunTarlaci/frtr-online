@@ -1,5 +1,5 @@
 import { agSec, YerelAg } from './baglanti.js';
-import { ortakKur, ekranBaglantisi, OK } from './ortak.js';
+import { ortakKur, ekranBaglantisi, keskinGonder, OK } from './ortak.js';
 // FireRed TR — ONLINE istemcisi (2026-12-16). Ayrıntı: online/BENIOKU.md
 //
 // Akış: oyun dosyası (kullanıcının kendi .gba'sı, tarayıcıda saklanır) -> oda kur / koda katıl -> mGBA (WebAssembly) açılır ->
@@ -146,7 +146,7 @@ function agGonder(nesne) { if (ag) ag.gonder(nesne); }   // her zaman internette
 function iletiAl(m) {
   if (uzakIstemci) return uzakIstemciIleti(m);
   if (rol === 'ana' || m.t === 'oda') {
-    if (m.t === 'uzak-iste' || m.t === 'rtc' || m.t === 'tus' || m.t === 'uzak-reset') return uzakAnaIleti(m);
+    if (m.t === 'uzak-iste' || m.t === 'rtc' || m.t === 'tus' || m.t === 'uzak-reset' || m.t === 'uzak-durum-is') return uzakAnaIleti(m);
     if (yerelAg) {   // misafirin oyunu bu bilgisayarda: internetteki ortak yalnız ekran + tuş
       if (m.t === 'ortak-gitti' || m.t === 'baglanti-koptu') return uzakAnaIleti(m);
       if (m.t === 'kayit-iste' && m.yeni) return uzakDevret(m);
@@ -566,6 +566,8 @@ function uzakAnaIleti(m) {
       uzakPcAna.setRemoteDescription(m.sdp).catch(() => kareAkisiBaslat());
   } else if (m.t === 'tus') {
     if (m.o === uzakOturumAna) uzakTusUygula(m);
+  } else if (m.t === 'uzak-durum-is') {   // telefon kayıt yerlerini istedi (kaydet / yükle / sil / liste)
+    if (m.o === uzakOturumAna) uzakDurumIs(m);
   } else if (m.t === 'uzak-reset') {   // telefon "Oyunu yeniden başlat" dedi: misafirin oyununu (çerçeveyi) yenile
     if (m.o === uzakOturumAna && uzakCerceve) uzakCerceveYenile();
   } else if (m.t === 'ortak-gitti' || m.t === 'baglanti-koptu') {
@@ -619,15 +621,17 @@ async function uzakYayinBaslat(eskiBelge) {
   if (oturum !== uzakOturumAna) return;
   if (!kopyaTuval) {
     // emülatörün WebGL tuvalinden doğrudan akış her tarayıcıda kare vermiyor: saniyede 30 kez düz (2D) bir tuvale kopyala
+    // telefonda net görünsün (2026-12-17): görüntü 3 kat büyütülüp piksel piksel (bulanıklaştırmadan) kopyalanır; sıkıştırıcı da keskin kenarları korur
     kopyaTuval = document.createElement('canvas');
-    kopyaTuval.width = 240; kopyaTuval.height = 160;
+    kopyaTuval.width = 240 * AKIS_KAT; kopyaTuval.height = 160 * AKIS_KAT;
     const c = kopyaTuval.getContext('2d');
-    kopyaDongu = setInterval(() => { try { c.drawImage(cerceveIzliyor() ? $('ekran') : tuval, 0, 0, 240, 160); } catch (e) { /* çerçeve kapandı */ } }, 33);
+    kopyaDongu = setInterval(() => { try { c.imageSmoothingEnabled = false; c.drawImage(cerceveIzliyor() ? $('ekran') : tuval, 0, 0, kopyaTuval.width, kopyaTuval.height); } catch (e) { /* çerçeve kapandı */ } }, 33);
     uzakAkis = kopyaTuval.captureStream(30);
+    for (const t of uzakAkis.getVideoTracks()) t.contentHint = 'detail';
   }
   try {
     const pc = uzakPcAna = new RTCPeerConnection({ iceServers: BUZ });
-    for (const t of uzakAkis.getVideoTracks()) pc.addTrack(t, uzakAkis);
+    for (const t of uzakAkis.getVideoTracks()) keskinGonder(pc, t, uzakAkis);
     uzakKanalAna = pc.createDataChannel('tus');
     uzakKanalAna.onmessage = e => { try { const m = JSON.parse(e.data); if (m.o === uzakOturumAna) uzakTusUygula(m); } catch (x) { /* bozuk */ } };
     pc.onconnectionstatechange = () => {
@@ -648,10 +652,16 @@ async function uzakYayinBaslat(eskiBelge) {
   }, 10000);
 }
 function cerceveIzliyor() { try { return uzakCerceve.contentWindow.frtrOnline.izliyor(); } catch (e) { return false; } }
+const AKIS_KAT = 3;
+let yedekTuval = null;
 function kareAkisiBaslat() {
   if (kareZamanlayici || !kopyaTuval) return;
+  if (!yedekTuval) { yedekTuval = document.createElement('canvas'); yedekTuval.width = 480; yedekTuval.height = 320; }
+  const c = yedekTuval.getContext('2d');
   kareZamanlayici = setInterval(() => {
-    if (uzakOturumAna) agGonder({ t: 'kare', o: uzakOturumAna, d: kopyaTuval.toDataURL('image/jpeg', 0.6).split(',')[1] });
+    if (!uzakOturumAna) return;
+    c.imageSmoothingEnabled = false; c.drawImage(kopyaTuval, 0, 0, 480, 320);
+    agGonder({ t: 'kare', o: uzakOturumAna, d: yedekTuval.toDataURL('image/jpeg', 0.8).split(',')[1] });
   }, 125);
 }
 function kareAkisiDurdur() { clearInterval(kareZamanlayici); kareZamanlayici = null; }
@@ -718,6 +728,8 @@ function uzakIstemciIleti(m) {
     if (Date.now() - sonGoruntu > 3000) uzakBilgi(m.yazi);
   } else if (m.t === 'rtc') {
     if (m.o === uzakOturum && m.sdp) uzakCevapla(m.sdp);
+  } else if (m.t === 'uzak-durumlar') {
+    if (m.o === uzakOturum) uzakDurumGeldi(m);
   } else if (m.t === 'kare') {
     if (m.o !== uzakOturum || typeof m.d !== 'string') return;
     const v = $('uzakVideo'), r = $('uzakResim');
@@ -916,10 +928,11 @@ const basili = new Map();   // tuş -> kaç kaynak basıyor
 function bas(t) { const n = (basili.get(t) || 0) + 1; basili.set(t, n); if (n === 1) { if (Module && !ortakOyun.tusKapali()) Module.buttonPress(t); if (uzakIstemci) tusYolla(); ortakOyun.tusDegisti(); } }
 function birak(t) { const n = (basili.get(t) || 0) - 1; basili.set(t, Math.max(0, n)); if (n === 0) { if (Module) Module.buttonUnpress(t); if (uzakIstemci) tusYolla(); ortakOyun.tusDegisti(); } }
 
+let titresimAcik = localStorage.getItem('frtr-titresim') !== '0', duzenModu = false;
 document.querySelectorAll('#pad button[data-t]').forEach(d => {
   const t = d.dataset.t;
   let aktif = false, basZamani = 0;
-  const ac = e => { e.preventDefault(); if (!aktif) { aktif = true; basZamani = performance.now(); d.classList.add('basili'); bas(t); if (navigator.vibrate) navigator.vibrate(8); } };
+  const ac = e => { e.preventDefault(); if (duzenModu) return; if (!aktif) { aktif = true; basZamani = performance.now(); d.classList.add('basili'); bas(t); if (titresimAcik && navigator.vibrate) navigator.vibrate(8); } };
   // çok kısa dokunuş oyunun tuş okumasını (karede bir) kaçırmasın: en az 70 ms basılı say
   const kapa = e => {
     e.preventDefault();
@@ -1063,6 +1076,149 @@ $('kayitYukle').addEventListener('change', async e => {
   location.reload();
 });
 
+// ------------------------------------------------------------------ 11b. kayıt yerleri (anlık kayıt, 2026-12-17)
+// Oyunun kendi kaydından ayrı: emülatörün o anki hâli. Bu tarayıcının deposunda (IndexedDB) durur, site verisi silinene kadar.
+// Telefonda oyun dosyası yoksa oyun ortağın bilgisayarında çalışır: kayıt yerleri de orada tutulur, telefon yalnız ister.
+const DURUM_SAYI = 4, DURUM_YUVA = 8, DURUM_BAYRAK = 8;   // yalnız saat: oyunun kendi kaydına (.sav) dokunmaz
+const durumAnahtar = no => 'durum-' + kayitYuvasi + '-' + no;
+function durumYolu() { return Module.filePaths().saveStatePath + '/frtr.ss' + DURUM_YUVA; }
+async function durumListesi() {
+  const l = [];
+  for (let no = 1; no <= DURUM_SAYI; no++) { const d = await depoAl(durumAnahtar(no)); l.push(d ? { no, zaman: d.zaman, resim: d.resim, eski: d.rom !== romIzi } : { no }); }
+  return l;
+}
+async function durumKaydet(no) {
+  if (!Module || !oyunHazir) return 'Oyun daha açılmadı.';
+  try { Module.FS.unlink(durumYolu()); } catch (e) { /* yok */ }
+  Module.saveStateSlot(DURUM_YUVA, DURUM_BAYRAK);
+  const veri = new Uint8Array(Module.FS.readFile(durumYolu()));
+  const c = document.createElement('canvas'); c.width = 120; c.height = 80;
+  const x = c.getContext('2d'); x.imageSmoothingEnabled = false;
+  try { x.drawImage($('ekran'), 0, 0, 120, 80); } catch (e) { /* resimsiz */ }
+  await depoKoy(durumAnahtar(no), { veri, resim: c.toDataURL('image/jpeg', 0.75), zaman: Date.now(), rom: romIzi });
+  return no + '. yere kaydedildi.';
+}
+async function durumYukleNo(no) {
+  const d = await depoAl(durumAnahtar(no));
+  if (!d) return 'Bu yer boş.';
+  if (!Module || !oyunHazir) return 'Oyun daha açılmadı.';
+  if (d.rom !== romIzi) return 'Bu kayıt başka bir oyun dosyasıyla alınmış; yüklenemez.';
+  hepsiniBirak();
+  Module.FS.writeFile(durumYolu(), d.veri);
+  return Module.loadStateSlot(DURUM_YUVA, DURUM_BAYRAK) ? no + '. yerden yüklendi.' : 'Yüklenemedi.';
+}
+async function durumSil(no) { await depoKoy(durumAnahtar(no), null); return no + '. yer silindi.'; }
+const DURUM_IS = { kaydet: durumKaydet, yukle: durumYukleNo, sil: durumSil };
+function cerceveDurum() { try { return uzakCerceve && uzakCerceve.contentWindow.frtrOnline.durumlar; } catch (e) { return null; } }
+async function uzakDurumIs(m) {   // ana oyuncunun bilgisayarı: telefon kendi oyununun kayıt yerlerini istedi
+  const d = cerceveDurum();
+  if (!d) return agGonder({ t: 'uzak-durumlar', o: m.o, liste: [], mesaj: 'Oyunun daha açılmadı.' });
+  let mesaj = '';
+  if (DURUM_IS[m.is] && m.no >= 1 && m.no <= DURUM_SAYI) mesaj = await d.is(m.is, m.no);
+  agGonder({ t: 'uzak-durumlar', o: m.o, liste: await d.liste(), mesaj });
+}
+function durumCiz(liste, mesaj) {
+  const k = $('durumListe');
+  k.textContent = '';
+  for (const d of liste) {
+    const r = document.createElement('div'); r.className = 'durum'; r.setAttribute('role', 'listitem');
+    const res = document.createElement(d.resim ? 'img' : 'div');
+    if (d.resim) { res.src = d.resim; res.alt = d.no + '. kayıt yerinin resmi'; } else res.className = 'bosResim';
+    const y = document.createElement('div'); y.className = 'yazi';
+    const b = document.createElement('b'); b.textContent = d.no + '. yer';
+    y.append(b, d.zaman ? new Date(d.zaman).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' }) + (d.eski ? ' (eski oyun dosyası)' : '') : 'Boş');
+    const dg = document.createElement('div'); dg.className = 'dugmeler';
+    const dugme = (yazi, is, sinif) => { const x = document.createElement('button'); x.className = 'dugme ' + sinif; x.textContent = yazi; x.addEventListener('click', () => durumIs(is, d.no)); dg.append(x); };
+    dugme('Kaydet', 'kaydet', '');
+    if (d.zaman) { dugme('Yükle', 'yukle', 'ikincil'); dugme('Sil', 'sil', 'bos'); }
+    r.append(res, y, dg); k.append(r);
+  }
+  $('durumBilgi').textContent = mesaj || '';
+}
+async function durumIs(is, no) {
+  if (is === 'kaydet' && (await durumVarMi(no)) && !confirm(no + '. yerdeki kaydın üstüne yazılsın mı?')) return;
+  if (is === 'yukle' && !confirm(no + '. yer yüklensin mi? Şu anki ilerleme (kaydetmediysen) gider.')) return;
+  if (is === 'sil' && !confirm(no + '. yerdeki kayıt silinsin mi?')) return;
+  $('durumBilgi').textContent = 'Bekle…';
+  if (uzakIstemci) return agGonder({ t: 'uzak-durum-is', o: uzakOturum, is, no });
+  const mesaj = await DURUM_IS[is](no);
+  durumCiz(await durumListesi(), mesaj);
+  if (is === 'yukle' && /yüklendi/.test(mesaj)) setTimeout(() => $('durumlar').close(), 600);
+}
+let sonDurumListesi = [];
+async function durumVarMi(no) { const l = uzakIstemci ? sonDurumListesi : await durumListesi(); return !!(l.find(d => d.no === no) || {}).zaman; }
+function uzakDurumGeldi(m) { sonDurumListesi = m.liste || []; durumCiz(sonDurumListesi, m.mesaj); if (/yüklendi/.test(m.mesaj || '')) setTimeout(() => $('durumlar').close(), 600); }
+$('durumAc').addEventListener('click', async () => {
+  $('menu').close();
+  $('durumlar').showModal();
+  if (uzakIstemci) { durumCiz(sonDurumListesi, 'Kayıt yerlerin ortağının bilgisayarından getiriliyor…'); agGonder({ t: 'uzak-durum-is', o: uzakOturum, is: 'liste' }); }
+  else durumCiz(await durumListesi(), '');
+});
+$('durumKapat').addEventListener('click', () => $('durumlar').close());
+
+// ------------------------------------------------------------------ 11c. titreşim + tuş düzeni (2026-12-17)
+function titresimYaz() { $('titresim').textContent = 'Titreşim: ' + (titresimAcik ? 'açık' : 'kapalı'); $('titresim').hidden = !dokunmatik || !navigator.vibrate; }
+$('titresim').addEventListener('click', () => { titresimAcik = !titresimAcik; localStorage.setItem('frtr-titresim', titresimAcik ? '1' : '0'); titresimYaz(); });
+titresimYaz();
+
+// Her tuş grubu (yön, A/B, L, R, SELECT/START) sürüklenir ve büyür/küçülür. Telefon dik ve yan tutuluşu için ayrı saklanır.
+const yanTutus = matchMedia('(orientation: landscape) and (max-height: 520px)');
+const duzenAnahtar = () => 'frtr-tus-duzen-' + (yanTutus.matches ? 'yan' : 'dik');
+let duzen = {}, seciliBirim = null;
+function duzenOku() { try { duzen = JSON.parse(localStorage.getItem(duzenAnahtar())) || {}; } catch (e) { duzen = {}; } }
+function duzenUygula() {
+  document.querySelectorAll('#pad .birim').forEach(b => {
+    const d = duzen[b.dataset.birim] || {};
+    b.style.transform = (d.x || d.y ? `translate(${d.x || 0}px, ${d.y || 0}px) ` : '') + (d.b && d.b !== 1 ? `scale(${d.b})` : '');
+  });
+}
+function duzenSakla() { localStorage.setItem(duzenAnahtar(), JSON.stringify(duzen)); }
+function boyutYaz() { const d = seciliBirim ? duzen[seciliBirim.dataset.birim] || {} : null; $('tusBoyut').value = Math.round(100 * (d ? d.b || 1 : ortakBoyut())); }
+function ortakBoyut() { const l = [...document.querySelectorAll('#pad .birim')].map(b => (duzen[b.dataset.birim] || {}).b || 1); return l.reduce((a, b) => a + b, 0) / l.length; }
+duzenOku(); duzenUygula();
+yanTutus.addEventListener('change', () => { duzenOku(); duzenUygula(); });
+document.querySelectorAll('#pad .birim').forEach(b => {
+  let bas = null;
+  b.addEventListener('pointerdown', e => {
+    if (!duzenModu) return;
+    e.preventDefault(); e.stopPropagation();
+    const d = duzen[b.dataset.birim] || {};
+    bas = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: d.x || 0, dy: d.y || 0 };
+    b.setPointerCapture(e.pointerId);
+    document.querySelectorAll('#pad .birim.secili').forEach(x => x.classList.remove('secili'));
+    b.classList.add('secili'); seciliBirim = b; boyutYaz();
+  }, { capture: true });
+  b.addEventListener('pointermove', e => {
+    if (!duzenModu || !bas || e.pointerId !== bas.id) return;
+    e.stopPropagation();
+    const d = duzen[b.dataset.birim] = duzen[b.dataset.birim] || {};
+    d.x = Math.round(bas.dx + e.clientX - bas.x); d.y = Math.round(bas.dy + e.clientY - bas.y);
+    duzenUygula();
+  }, { capture: true });
+  const bitir = e => { if (duzenModu && bas && e.pointerId === bas.id) { e.stopPropagation(); bas = null; duzenSakla(); } };
+  b.addEventListener('pointerup', bitir, { capture: true });
+  b.addEventListener('pointercancel', bitir, { capture: true });
+});
+$('tusBoyut').addEventListener('input', () => {
+  const v = +$('tusBoyut').value / 100;
+  const hedef = seciliBirim ? [seciliBirim] : [...document.querySelectorAll('#pad .birim')];
+  for (const b of hedef) { const d = duzen[b.dataset.birim] = duzen[b.dataset.birim] || {}; d.b = v; }
+  duzenUygula(); duzenSakla();
+});
+function duzenAc() {
+  $('menu').close();
+  hepsiniBirak();
+  const p = $('pad'); p.classList.remove('oto'); p.hidden = false;
+  duzenModu = true; seciliBirim = null; document.body.classList.add('duzenle'); $('duzenCubuk').hidden = false; boyutYaz();
+}
+function duzenKapat() {
+  duzenModu = false; document.body.classList.remove('duzenle'); $('duzenCubuk').hidden = true;
+  document.querySelectorAll('#pad .birim.secili').forEach(x => x.classList.remove('secili')); seciliBirim = null; duzenSakla();
+}
+$('tusDuzen').addEventListener('click', duzenAc);
+$('duzenBitti').addEventListener('click', duzenKapat);
+$('duzenSifir').addEventListener('click', () => { duzen = {}; duzenSakla(); duzenUygula(); boyutYaz(); });
+
 // davet: oda kodu bağlantının içinde (?oda=KOD); arkadaş açınca kod kutusu dolu gelir
 async function davetPaylas() {
   if (!oda) return;
@@ -1117,6 +1273,7 @@ window.frtrOnline = {
   anlikAl: () => b64(anlikAl()),
   anlikKoy(d) { Module.FS.writeFile(anlikYolu(), Uint8Array.from(atob(d), c => c.charCodeAt(0))); return Module.loadState(YUVA); },
   calisiyor: () => oyunHazir,
+  durumlar: { liste: () => durumListesi(), is: (is, no) => DURUM_IS[is](no) },   // ana sayfa misafirin kayıt yerlerini buradan yönetir
   uzakGoster: () => { const p = $('uzakPanel'); if (p) p.classList.toggle('gizli'); return !!p; },
   kaydiSakla: () => kaydiHemenSakla(),
   // hata ayıklama: emülatörün kayıt dosyasında bir bayt dizisi kaç kez geçiyor (ör. ad "AB" = [0xBB,0xBC,0xFF])

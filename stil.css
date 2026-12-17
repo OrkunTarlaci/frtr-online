@@ -114,3 +114,27 @@ body.tam #ekranKap { padding: 0; }
 #izleEkran { position: absolute; inset: 0; margin: auto; image-rendering: pixelated; width: 100%; height: 100%; object-fit: contain; display: block; background: #000; z-index: 2; }
 #izleYazi { position: absolute; left: 50%; top: .6rem; transform: translateX(-50%); max-width: 92%; padding: .45rem .8rem; border-radius: 10px; background: rgba(20, 32, 48, .92); color: #fff; font-size: .9rem; text-align: center; z-index: 3; pointer-events: none; }
 #izleYazi:empty { display: none; }
+
+/* kayıt yerleri (2026-12-17) */
+dialog#durumlar { border: 0; border-radius: 14px; background: var(--gece2); color: var(--kagit); width: min(94vw, 26rem); max-height: 92dvh; }
+dialog#durumlar::backdrop { background: rgba(0, 0, 0, .6); }
+dialog#durumlar h2 { margin-top: 0; }
+.durum { display: flex; gap: .6rem; align-items: center; padding: .45rem 0; border-top: 1px solid #3d5470; }
+.durum img, .durum .bosResim { width: 96px; height: 64px; image-rendering: pixelated; background: #000; border-radius: 6px; flex: 0 0 auto; }
+.durum .yazi { flex: 1; min-width: 0; font-size: .85rem; line-height: 1.3; }
+.durum .yazi b { display: block; color: var(--sari); }
+.durum .dugmeler { display: flex; flex-direction: column; gap: .3rem; }
+.durum .dugmeler button { margin: 0; padding: .45rem .7rem; width: 5.5rem; font-size: .85rem; }
+
+/* tuş düzeni (2026-12-17): tuşlar sürüklenir, boyutları değişir */
+#pad .birim { transform-origin: center; }
+body.duzenle #pad { touch-action: none; }
+body.duzenle #pad .birim { outline: 2px dashed rgba(242, 201, 76, .55); outline-offset: 3px; cursor: grab; }
+body.duzenle #pad .birim.secili { outline: 3px solid var(--sari); }
+body.duzenle #pad button { pointer-events: auto; }
+#duzenCubuk { position: fixed; left: 50%; top: max(.5rem, env(safe-area-inset-top)); transform: translateX(-50%); z-index: 20; width: min(94vw, 24rem);
+  background: rgba(20, 32, 48, .96); border-radius: 12px; padding: .6rem .8rem; font-size: .85rem; box-shadow: 0 4px 18px rgba(0, 0, 0, .5); }
+#duzenCubuk p { margin: 0 0 .4rem; line-height: 1.35; }
+#duzenCubuk label { display: flex; align-items: center; gap: .6rem; }
+#duzenCubuk input[type=range] { flex: 1; }
+#duzenCubuk .dugme { margin: .4rem 0 0; padding: .55rem .8rem; flex: 1; }
