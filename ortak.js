@@ -6,9 +6,11 @@
 // Görüntü: iki oyun aynı bilgisayardaysa (telefon dosyasız katıldı) tuval doğrudan kopyalanır; iki ayrı cihazsa WebRTC.
 // Savaş bitince ortağın POKéMON'larının son hâli (can, tecrübe, seviye) kendi oyununa, hikâye bayrakları ve eşyalar öteki oyuna işlenir.
 export const OK = {   // kutu (include/tr_online.h)
-  benimHarita: 0xB8, ozellik: 0xF9, kumanda: 0xFA, ortakTus: 0xFC, ortakSayi: 0x100, sonuc: 0x103, paylas: 0x10A, goster: 0x10B, kayitAdr: 0x10C,
+  benimHarita: 0xB8, ozellik: 0xF9, kumanda: 0xFA, tusSahibi: 0xFB, ortakTus: 0xFC, ortakSayi: 0x100, sonuc: 0x103, paylas: 0x10A, goster: 0x10B, kayitAdr: 0x10C,
   ortakMon2: 0x110, esyaSay: 0x1DA, gelenSay: 0x1DB, esya: 0x1DC, gelenEsya: 0x1EC, gelen: 0x1FC, gelisim: 0x1FD,
 };
+export const IKILI = 0x3FB00;   // EWRAM: struct IkiliEk (FireRed İkili). 0x391 düello sonucu, 0x393 bütün takım istenir, 0x395 gizli ekran
+const SAMPIYON_ODASI = 0x14F, SAMPIYON_YOLU = [0x150, 0x2B01];   // ŞÖHRETLER SALONU, ŞAMPİYON ARENASI
 const MON = 100, BAYRAK_BOY = 0x120, DEGISKEN_BOY = 0x200, KAYIT_BOY = BAYRAK_BOY + DEGISKEN_BOY;
 const TUS_BIT = { A: 1, B: 2, Select: 4, Start: 8, Right: 16, Left: 32, Up: 64, Down: 128, R: 256, L: 512 };
 const u16 = (u, i) => u[i] | (u[i + 1] << 8);
@@ -19,7 +21,7 @@ const kritik = v => v <= 0x40A2 || (v >= 0x40C0 && v <= 0x40CB) || (v >= 0x40F4 
 
 export function ortakKur(e) {
   const S = { izliyor: false, tutuyor: false, gelen: null, sonGoster: 0, gosterGonderim: 0, kumandaBitis: 0, kayit: null, kuyruk: [], bekleyenSonuc: null,
-    giden: new Map(), islenen: new Set(), vazgec: 0, baslangic: 0, gorulenHarita: 0, izleOnce: 0, isinla: false, sayac: {} };
+    giden: new Map(), islenen: new Set(), vazgec: 0, baslangic: 0, gorulenHarita: 0, izleOnce: 0, isinla: false, ertelenen: 0, bosOda: 0, gizli: 0, sayac: {} };
   const k = () => e.kutu();
   const tuslar = () => { let m = 0; for (const [t, n] of e.basili) if (n > 0) m |= TUS_BIT[t] || 0; return m; };
   const say = ad => { S.sayac[ad] = (S.sayac[ad] || 0) + 1; };
@@ -77,24 +79,41 @@ export function ortakKur(e) {
       if (!taze || goster) izleBitir();
       else if (simdi - S.izleOnce > 200) izleYolla();
     } else {
-      const uygun = taze && !goster && g.h === u16(u8, b + OK.benimHarita);
+      const benim = u16(u8, b + OK.benimHarita);
+      const uygun = taze && !goster && (g.h === benim || (benim === SAMPIYON_ODASI && SAMPIYON_YOLU.includes(g.h)));   // şampiyonluk sahnesinde görüntüsü kopan ortak geri dönebilsin
       const tut = uygun && serbest;
       if (tut && !S.tutuyor) { S.tutuyor = true; e.tuslariBirak(); }   // yürüyorsa adımını bitirip dursun
       else if (!tut) S.tutuyor = false;
       if (tut && guvenli) { S.tutuyor = false; izleBasla(); }
     }
 
+    // düello: seçim yapan oyuncunun ekranı ötekine kapalı (benim ekranımda ortağım seçiyorsa)
+    const gz = gizliOku(u8, b, 2);
+    if (gz !== S.gizli) { S.gizli = gz; if (e.gizle) e.gizle(gz); }
+
     sonucBak(u8, b);
+    // iki kişilik sahne sürerken savaş sonucu hemen takımıma işlenir (kendi oyunum boşta bekliyor): sahnenin sonunda gereken takım güncel olsun
+    if (S.izliyor && guvenli && S.bekleyenSonuc && S.bekleyenSonuc.d === 1 && !u8[b + OK.gelen]) { S.ertelenen |= sonucIsle(u8, S.bekleyenSonuc); S.bekleyenSonuc = null; }
+    // ŞAMPİYON odasında tek başıma boşta kaldım (ortağımın bağlantısı koptu): odaya baştan girerim
+    if (u8[b + OK.ozellik] & 8 && guvenli && !S.izliyor && !(g && g.d && simdi - g.zaman < 4000) && u16(u8, b + OK.benimHarita) === SAMPIYON_ODASI && !S.kuyruk.length && !S.isinla) {
+      if (!S.bosOda) S.bosOda = simdi;
+      else if (simdi - S.bosOda > 12000 && !u8[b + OK.gelen]) { S.bosOda = 0; u8[b + OK.gelen] = 128; }
+    } else S.bosOda = 0;
     hikayeBak(u8, b, guvenli);
     if (!S.izliyor && guvenli && !u8[b + OK.gelen] && !u8[b + OK.paylas]) gelenIsle(u8, b);
   }
+
+  // ortağın i. POKéMON'unun kutuya göre yeri (4-6. yalnız FireRed İkili'de, ozellik bit 8)
+  const ORTAK_MON = i => i === 0 ? 0x50 : i < 3 ? OK.ortakMon2 + (i - 1) * MON : 0x3FD58 - 0x1BE00 + (i - 3) * MON;
+
+  const gizliOku = (u8, b, kim) => (u8[b + OK.ozellik] & 8) && u8[b + OK.tusSahibi] === kim ? u8[e.ewram() + IKILI + 0x395] : 0;
 
   // ---- savaş sonucu: ortağımın POKéMON'ları ona döner
   function sonucBak(u8, b) {
     const d = u8[b + OK.sonuc];
     if (!d) return;
-    const n = Math.max(1, Math.min(3, u8[b + OK.ortakSayi])), mon = [];
-    for (let i = 0; i < n; i++) { const o = b + (i ? OK.ortakMon2 + (i - 1) * MON : 0x50); mon.push(Array.from(u8.slice(o, o + MON))); }
+    const n = Math.max(1, Math.min(u8[b + OK.ozellik] & 8 ? 6 : 3, u8[b + OK.ortakSayi])), mon = [];
+    for (let i = 0; i < n; i++) { const o = b + ORTAK_MON(i); mon.push(Array.from(u8.slice(o, o + MON))); }
     if (S.kumandaBitis) garantili({ t: 'sonuc', d, mon });
     u8[b + OK.sonuc] = 0;
   }
@@ -108,7 +127,7 @@ export function ortakKur(e) {
       u8.set(mon, o);
       break;
     }
-    u8[b + OK.gelisim] = gelisim;
+    u8[b + OK.gelisim] |= gelisim;
     if (m.d === 1) {   // kazandık ama benimkilerin hepsi bayıldı: ilki 1 canla kendine gelir (oyun "POKéMON'un kalmadı" demesin)
       const can = o => u8[o + 0x56] | u8[o + 0x57] << 8, dolu = [0, 1, 2, 3, 4, 5].map(i => p + i * MON).filter(o => u8[o + 0x54]);
       if (dolu.length && !dolu.some(can)) u8[dolu[0] + 0x56] = 1;
@@ -125,7 +144,8 @@ export function ortakKur(e) {
     return o > 0 && o < 0x40000 - KAYIT_BOY ? e.ewram() + o : -1;
   }
   function hikayeBak(u8, b, guvenli) {
-    if (!guvenli) return;
+    const son = (u8[b + OK.ozellik] & 8) && u8[b + OK.paylas] === 2;   // şampiyonluk bitti: sahne sürerken gider, ortağım da kendi ŞÖHRETLER SALONU'na girer
+    if (!guvenli && !son) return;
     const o = kayitOku(u8, b);
     if (o < 0) return;
     const yeni = u8.slice(o, o + KAYIT_BOY);
@@ -137,7 +157,7 @@ export function ortakKur(e) {
       }
       for (let i = 0; i < Math.min(8, u8[b + OK.esyaSay]); i++) x.push(u16(u8, b + OK.esya + i * 2));
       u8[b + OK.esyaSay] = 0; u8[b + OK.paylas] = 0;
-      if (e.bagli() && (f.length || v.length || x.length)) { garantili({ t: 'hikaye', f, v, x, h: u16(u8, b + OK.benimHarita) }); say('hikayeGiden'); }
+      if (e.bagli() && (son || f.length || v.length || x.length)) { garantili({ t: 'hikaye', f, v, x, son: son ? 1 + u8[e.ewram() + IKILI + 0x391] : 0, h: u16(u8, b + OK.benimHarita) }); say('hikayeGiden'); }
     }
     S.kayit = yeni;
   }
@@ -168,6 +188,12 @@ export function ortakKur(e) {
     }
     say('hikaye');
     const burada = m.h === u16(u8, b + OK.benimHarita);
+    if (m.son && u8[b + OK.ozellik] & 8) {
+      if (!m.izledim && u16(u8, b + OK.benimHarita) !== SAMPIYON_ODASI) return is | (onemli ? 8 : 0);
+      u8[e.ewram() + IKILI + 0x391] = m.son - 1;
+      S.isinla = false;
+      return (is & 1) | 64;
+    }
     if (m.izledim) { if (!burada) S.isinla = true; else if (dunya) is |= 2; }
     else if (onemli) is |= 8;
     else if (dunya && burada) is |= 2;
@@ -175,7 +201,8 @@ export function ortakKur(e) {
   }
   function gelenIsle(u8, b) {
     let is = 0;
-    if (S.bekleyenSonuc) { is |= sonucIsle(u8, S.bekleyenSonuc); S.bekleyenSonuc = null; }
+    if (S.ertelenen) { is = S.ertelenen; S.ertelenen = 0; }
+    else if (S.bekleyenSonuc) { is |= sonucIsle(u8, S.bekleyenSonuc); S.bekleyenSonuc = null; }
     else if (S.kuyruk.length) is |= hikayeIsle(u8, b, S.kuyruk.shift());
     else if (S.isinla) { S.isinla = false; e.yaninaGit(); return; }
     if (is) u8[b + OK.gelen] = is;
@@ -184,6 +211,7 @@ export function ortakKur(e) {
   return {
     S, tik,
     izliyor: () => S.izliyor,
+    gizli: kim => { const u8 = e.bellek(), b = k(); return u8 && b >= 0 ? gizliOku(u8, b, kim) : 0; },   // kim seçerken ekran kapalı? (1 bu oyunun sahibi, 2 ortağı)
     tusKapali: () => S.izliyor || S.tutuyor,   // tuşlar kendi oyunuma gitmesin
     tusDegisti: izleYolla,
     vazgec(ms) { S.vazgec = Date.now() + ms; izleBitir(); },   // görüntü gelmedi: kendi oyununa dön, savaşı yapay zekâ sürdürsün
@@ -199,7 +227,7 @@ export function ortakKur(e) {
         return true;
       }
       if (m.t === 'tamam') { S.giden.delete(m.id); return true; }
-      if (m.t === 'sonuc') { if (ilkMi(m) && S.izliyor) S.bekleyenSonuc = m; return true; }   // izlemeyen ortak o sırada kendi oyununu oynuyordu: takımı değişmesin
+      if (m.t === 'sonuc') { if (ilkMi(m) && (S.izliyor || Date.now() - S.izleOnce < 4000)) S.bekleyenSonuc = m; return true; }   // izlemeyen ortak o sırada kendi oyununu oynuyordu: takımı değişmesin
       if (m.t === 'hikaye') { if (ilkMi(m)) { m.izledim = S.izliyor || Date.now() - S.izleOnce < 4000; S.kuyruk.push(m); } return true; }
       return false;
     },
@@ -217,7 +245,7 @@ export function keskinGonder(pc, iz, akis) {
 
 // ------------------------------------------------------------------ iki ayrı cihaz: ekranı WebRTC ile göster
 // Yalnız izlenirken kurulur; 8 sn'de görüntü gelmezse izleyen kendi oyununa döner (o savaşta yerine oyun seçer).
-export function ekranBaglantisi(gonder, tuval, video, vazgec) {
+export function ekranBaglantisi(gonder, tuval, video, vazgec, perde = () => {}) {
   const BUZ = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }];
   let pc = null, akis = null, dongu = null, bekci = null;
   const bekle = p => p.iceGatheringState === 'complete' ? Promise.resolve() : new Promise(ok => {
@@ -232,7 +260,7 @@ export function ekranBaglantisi(gonder, tuval, video, vazgec) {
       if (!akis) {
         const c = document.createElement('canvas'), x = c.getContext('2d');
         c.width = 720; c.height = 480;   // 3 kat, piksel piksel: öteki cihazda net görünsün
-        dongu = setInterval(() => { if (pc) { x.imageSmoothingEnabled = false; x.drawImage(tuval(), 0, 0, 720, 480); } }, 33);
+        dongu = setInterval(() => { if (pc) { x.imageSmoothingEnabled = false; x.drawImage(tuval(), 0, 0, 720, 480); perde(x, 720, 480); } }, 33);
         akis = c.captureStream(30);
         for (const t of akis.getVideoTracks()) t.contentHint = 'detail';
       }

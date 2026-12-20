@@ -1,5 +1,5 @@
 import { agSec, YerelAg } from './baglanti.js';
-import { ortakKur, ekranBaglantisi, keskinGonder, OK } from './ortak.js';
+import { ortakKur, ekranBaglantisi, keskinGonder, OK, IKILI } from './ortak.js';
 // FireRed TR — ONLINE istemcisi (2026-12-16). Ayrıntı: online/BENIOKU.md
 //
 // Akış: oyun dosyası (kullanıcının kendi .gba'sı, tarayıcıda saklanır) -> oda kur / koda katıl -> mGBA (WebAssembly) açılır ->
@@ -89,7 +89,7 @@ let uzakIstemci = false;   // telefon oyun dosyası olmadan katıldı: ekran ana
   };
 }
 let romBaytlari = null, Module = null, ag = null, oda = null, rol = null, ortakBagli = false, tekBasina = false;
-let romIzi = '', ewram = -1, sonOrtak = null, sonPartim = null, sonEkip = [], sonGonderim = 0;
+let romIzi = '', ewram = -1, sonOrtak = null, sonPartim = null, sonEkip = [], sonTam = [], sonGonderim = 0;
 
 // ------------------------------------------------------------------ 6. ROM seçimi
 async function romHazirla() {
@@ -316,9 +316,18 @@ const kutuAdr = () => ewram + KUTU.EWRAM_OFS;
 const u32Oku = (u8, i) => (u8[i] | (u8[i + 1] << 8) | (u8[i + 2] << 16) | (u8[i + 3] << 24)) >>> 0;
 function anlikYolu() { const d = Module.filePaths().saveStatePath; return d + '/frtr.ss' + YUVA; }
 function anlikAl() {
-  try { Module.FS.unlink(anlikYolu()); } catch (e) { /* yok */ }
-  Module.saveStateSlot(YUVA, ANLIK_BAYRAK);
-  return new Uint8Array(Module.FS.readFile(anlikYolu()));
+  // Emülatör ayrı iş parçacığında yürüyor: kopya bir işin ortasına denk gelirse yüklenince oyun donabiliyor (denemede 14'te 1).
+  // Bu yüzden kopya yalnız oyun kareyi bitirmiş, yenisini beklerken geçerli sayılır (yığın işaretçisi en dışta); değilse yeniden alınır.
+  let b;
+  for (let i = 0; i < 60; i++) {
+    try { Module.FS.unlink(anlikYolu()); } catch (e) { /* yok */ }
+    Module.saveStateSlot(YUVA, ANLIK_BAYRAK);
+    b = new Uint8Array(Module.FS.readFile(anlikYolu()));
+    const d = new DataView(b.buffer, b.byteOffset), sp = d.getUint32(0x20 + 13 * 4, true), kip = d.getUint32(0x20 + 16 * 4, true) & 0x1F;
+    if (sp >> 15 !== 0x03000000 >> 15 || (sp >= 0x03007E20 && sp < 0x03007F00 && kip === 0x1F)) break;
+    for (const t = performance.now(); performance.now() - t < 1.5;);
+  }
+  return b;
 }
 function guvenliAnlik() {   // oyuncu dünyada boştayken; değilse null
   const u8 = bellek();
@@ -625,7 +634,7 @@ async function uzakYayinBaslat(eskiBelge) {
     kopyaTuval = document.createElement('canvas');
     kopyaTuval.width = 240 * AKIS_KAT; kopyaTuval.height = 160 * AKIS_KAT;
     const c = kopyaTuval.getContext('2d');
-    kopyaDongu = setInterval(() => { try { c.imageSmoothingEnabled = false; c.drawImage(cerceveIzliyor() ? $('ekran') : tuval, 0, 0, kopyaTuval.width, kopyaTuval.height); } catch (e) { /* çerçeve kapandı */ } }, 33);
+    kopyaDongu = setInterval(() => { try { c.imageSmoothingEnabled = false; const iz = cerceveIzliyor(); c.drawImage(iz ? $('ekran') : tuval, 0, 0, kopyaTuval.width, kopyaTuval.height); perdeCiz(c, kopyaTuval.width, kopyaTuval.height, iz ? ortakOyun.gizli(1) : uzakCerceve.contentWindow.frtrOnline.gizli(2)); } catch (e) { /* çerçeve kapandı */ } }, 33);
     uzakAkis = kopyaTuval.captureStream(30);
     for (const t of uzakAkis.getVideoTracks()) t.contentHint = 'detail';
   }
@@ -836,10 +845,11 @@ function esitle() {
   const partnerAktif = u8[k + KUTU.partnerAktif];
   if (!partnerAktif && !u8[k + OK.sonuc]) {   // savaşta 2. yuva ortağın POKéMON'u; o sırada partimizi göndermeyiz
     const sayi = Math.min(6, u8[ewram + PARTI_SAYI_OFS]);
-    sonPartim = null; sonEkip = [];
+    sonPartim = null; sonEkip = []; sonTam = [];
     for (let i = 0; i < sayi; i++) {
       const mon = u8.slice(ewram + PARTI_OFS + i * MON_BOYUT, ewram + PARTI_OFS + (i + 1) * MON_BOYUT);
-      if (sagMon(mon)) { if (!sonPartim) sonPartim = Array.from(mon); else sonEkip.push(Array.from(mon)); if (sonEkip.length === 2) break; }
+      if ((mon[0x13] & 2) && !(mon[0x13] & 4)) sonTam.push(Array.from(mon));
+      if (sagMon(mon)) { if (!sonPartim) sonPartim = Array.from(mon); else if (sonEkip.length < (u8[k + OK.ozellik] & 8 ? 5 : 2)) sonEkip.push(Array.from(mon)); }
     }
   }
   const simdi = performance.now();
@@ -847,7 +857,8 @@ function esitle() {
   sonGonderim = simdi;
   gonder({
     t: 'veri', s: SURUM, ad: Array.from(u8.slice(k + KUTU.benimAd, k + KUTU.benimAd + 8)), cins: u8[k + KUTU.benimCins],
-    mon: sonPartim, ekip: sonEkip, savasta: u8[k + KUTU.savasta], rakip: u8[k + KUTU.rakip] | (u8[k + KUTU.rakip + 1] << 8),
+    mon: sonPartim, ekip: sonEkip, tam: sonTam.length > (sonPartim ? 1 + sonEkip.length : 0) ? sonTam : undefined,   // tam: bayılanlar dahil (FireRed İkili, şampiyonluk)
+    savasta: u8[k + KUTU.savasta], rakip: u8[k + KUTU.rakip] | (u8[k + KUTU.rakip + 1] << 8),
     harita: u8[k + KUTU.harita] | (u8[k + KUTU.harita + 1] << 8),
     rom: romIzi, dunya: u32Oku(u8, k + KUTU.dunyaNo), secim: u8[k + KUTU.benimSecim], sk: sonSahne,
     cift: u8[ewram + 0x22B4C] & 1,   // gBattleTypeFlags: ikili savaş
@@ -862,10 +873,11 @@ function kutuyaYazOrtak(m) {
   if (u8[k + KUTU.partnerAktif] || u8[k + OK.sonuc]) return;   // savaş sürerken ortağın POKéMON'u değişmesin
   for (let i = 0; i < 8; i++) u8[k + KUTU.ortakAd + i] = m.ad[i] ?? 0xFF;
   u8[k + KUTU.ortakCins] = m.cins ? 1 : 0;
-  if (m.mon && m.mon.length === MON_BOYUT) {
-    u8.set(m.mon, k + KUTU.ortakMon);
-    const ekip = (m.ekip || []).filter(x => x.length === MON_BOYUT).slice(0, 2);
-    ekip.forEach((x, i) => u8.set(x, k + OK.ortakMon2 + i * MON_BOYUT));
+  const tam = (u8[k + OK.ozellik] & 8) && u8[ewram + IKILI + 0x393] && m.tam && m.tam.length ? m.tam : null, ilk = tam ? tam[0] : m.mon;
+  if (ilk && ilk.length === MON_BOYUT) {
+    u8.set(ilk, k + KUTU.ortakMon);
+    const ekip = ((tam ? tam.slice(1) : m.ekip) || []).filter(x => x.length === MON_BOYUT).slice(0, u8[k + OK.ozellik] & 8 ? 5 : 2);   // FireRed İkili altı POKéMON'u da alır
+    ekip.forEach((x, i) => u8.set(x, i < 2 ? k + OK.ortakMon2 + i * MON_BOYUT : ewram + 0x3FD58 + (i - 2) * MON_BOYUT));
     u8[k + OK.ortakSayi] = 1 + ekip.length;
     u8[k + KUTU.ortakVar] = 1;
   } else u8[k + KUTU.ortakVar] = 0;
@@ -893,15 +905,36 @@ function izleYazisi(yazi) {
   clearTimeout(izleYazisi.z);
   if (yazi) izleYazisi.z = setTimeout(() => { y.textContent = ''; }, 5000);
 }
-const ekranBag = ekranBaglantisi(gonder, () => $('ekran'), () => izleVideo, () => { ortakOyun.vazgec(60000); izleYazisi('Ortağının ekranı gelmedi. Savaşı onun yanında POKéMON\'ların sürdürüyor.'); });
+const ekranBag = ekranBaglantisi(gonder, () => $('ekran'), () => izleVideo, () => { ortakOyun.vazgec(60000); izleYazisi('Ortağının ekranı gelmedi. Savaşı onun yanında POKéMON\'ların sürdürüyor.'); }, (c, w, h) => perdeCiz(c, w, h, ortakOyun.gizli(1)));
+// düello (FireRed İkili): seçim yapanın menüsü ötekine görünmez. kod 1 = alt kısım (hamle kutusu), 2 = bütün ekran (takım listesi)
+const perdeYazisi = () => 'Rakibin seçiyor…';
+function perdeCiz(c, w, h, kod) {
+  if (!kod) return;
+  const y = kod === 1 ? h * 0.7 : 0;
+  c.fillStyle = '#1b2b44'; c.fillRect(0, y, w, h - y);
+  c.fillStyle = '#fff'; c.font = `${Math.round(h / 13)}px sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillText(perdeYazisi(), w / 2, (y + h) / 2);
+}
+function perdeGoster(kod) {
+  if (kopyaMod) return;   // telefona giden görüntü kopyalanırken kapatılır (uzakYayinBaslat)
+  let p = $('perde');
+  if (!p) { p = document.createElement('canvas'); p.id = 'perde'; p.width = 720; p.height = 480; $('ekranKap').append(p); }
+  p.hidden = !kod;
+  const ek = $('ekran');   // oyun ekranının tam üstüne otursun
+  Object.assign(p.style, { inset: 'auto', margin: 0, left: ek.offsetLeft + 'px', top: ek.offsetTop + 'px', width: ek.offsetWidth + 'px', height: ek.offsetHeight + 'px' });
+  const c = p.getContext('2d');
+  c.clearRect(0, 0, 720, 480);
+  perdeCiz(c, 720, 480, kod);
+}
 const ortakOyun = ortakKur({
+  gizle: perdeGoster,
   bellek, gonder, get basili() { return basili; },
   kutu: () => (ewram < 0 ? -1 : ewram + KUTU.EWRAM_OFS),
   ewram: () => ewram, parti: () => ewram + PARTI_OFS,
   hazir: () => oyunHazir && misafirKur === 0 && !dunyaBekle, bagli: () => ortakBagli,
   tuslariBirak: () => { for (const [t, n] of basili) if (n > 0 && Module) Module.buttonUnpress(t); },
   yayinla: () => { if (!kopyaMod && !yerelAg) ekranBag.yayinla().catch(() => {}); },
-  yaninaGit: () => { misafirKur = 3; },
+  yaninaGit: () => { const u8 = bellek(); if (u8 && ewram >= 0) u8[ewram + KUTU.EWRAM_OFS + KUTU.misafirKur] = 0; misafirKur = 3; },   // önceki kurulumdan kalan "bitti" (9) isteği iptal etmesin
   goruntuAc: g => {
     if (kopyaMod) return;   // telefona giden görüntüyü ana sayfa değiştirir (cerceveIzliyor)
     const ad = sonOrtak ? adCoz(sonOrtak.ad) : 'Ortağın';
@@ -910,7 +943,7 @@ const ortakOyun = ortakKur({
     if (yerelAg && uzakCerceve) {
       const t = izleEkran('tuval'), c = t.getContext('2d');
       $('ekranKap').append(t);
-      const ciz = () => { try { c.drawImage(uzakCerceve.contentWindow.document.getElementById('ekran'), 0, 0, 240, 160); } catch (e) { /* çerçeve yenileniyor */ } izleDongu = requestAnimationFrame(ciz); };
+      const ciz = () => { try { c.drawImage(uzakCerceve.contentWindow.document.getElementById('ekran'), 0, 0, 240, 160); perdeCiz(c, 240, 160, uzakCerceve.contentWindow.frtrOnline.gizli(1)); } catch (e) { /* çerçeve yenileniyor */ } izleDongu = requestAnimationFrame(ciz); };
       ciz();
       try { uzakCerceve.contentWindow.frtrOnline.ses(1); Module.setVolume(0); } catch (e) { /* ses */ }
     } else { $('ekranKap').append(izleVideo); ekranBag.izle(); }
@@ -1265,7 +1298,9 @@ window.frtrOnline = {
   },
   bas, birak,
   izliyor: () => ortakOyun.izliyor(),
+  gizli: kim => ortakOyun.gizli(kim),
   ses: v => Module && Module.setVolume(v),
+  hiz: v => Module && Module.setFastForwardMultiplier && Module.setFastForwardMultiplier(v),   // yalnız deneme için
   ortak: () => ({ izliyor: ortakOyun.S.izliyor, tutuyor: ortakOyun.S.tutuyor, gelen: ortakOyun.S.gelen, sayac: ortakOyun.S.sayac, kuyruk: ortakOyun.S.kuyruk.length, giden: ortakOyun.S.giden.size }),
   // yalnız deneme için: EWRAM'e yaz, anlığı al / yükle
   yaz(adr, dizi) { const u8 = bellek(); if (u8 && ewram >= 0 && adr >= 0x02000000 && adr + dizi.length <= 0x02040000) u8.set(dizi, ewram + adr - 0x02000000); },
