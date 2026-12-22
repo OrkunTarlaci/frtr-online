@@ -6,10 +6,10 @@ Tarayıcıda (telefon ya da bilgisayar) iki kişi birlikte **FireRed TR** oynama
 
 ## Nasıl oynanır?
 
-1. Siteyi aç ve **Oyun dosyasını seç** ile kendi `.gba` dosyanı seç (bir kez yeter).
-2. **Oda kur** de. 6 haneli bir kod çıkar.
-3. **Davet bağlantısını paylaş** ile arkadaşına gönder. O da kendi `.gba` dosyasını seçip **Katıl** der.
-4. Telefonda ekranda dokunmatik tuşlar çıkar. Bilgisayarda klavye ve oyun kolu da çalışır.
+1. Siteyi aç, **Oda kur** de ve kendi `.gba` dosyanı seç (bir kez yeter). Bilgisayarda dosyayı sayfaya da bırakabilirsin.
+2. Ekranın üstünde çıkan oda kodunu kopyala ya da **Davet et** ile bağlantıyı gönder.
+3. Arkadaşın kodu yazıp **Katıl** der. Oyun dosyası yoksa oyun oda kuranın bilgisayarında çalışır, görüntüsü ona gelir.
+4. Telefonda ekranda dokunmatik tuşlar çıkar. Bilgisayarda klavye ve oyun kolu da çalışır. Ses, tuş yerleri ve kayıtlar **☰** menüsündedir.
 
 Online modun kuralları (ikili savaş, eşli eğitmenler, konuşmalarda iki isim) ROM'un içindedir. Site, iki oyunun belleğindeki küçük bir "posta kutusu"nu birbirine taşır.
 

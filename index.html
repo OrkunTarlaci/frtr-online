@@ -2,85 +2,128 @@
 <html lang="tr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#1d2a3a">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#17142b">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <title>FireRed TR — Online</title>
+<meta name="description" content="Tarayıcıda iki kişilik oyun: oda kur, kodu gönder, birlikte oyna.">
+<link rel="icon" href="simge.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="simge-180.png">
+<link rel="manifest" href="site.webmanifest">
 <link rel="stylesheet" href="stil.css">
 <script src="coi.js"></script>
 </head>
 <body>
 <main id="giris" class="ekran">
-  <h1>FireRed TR <span>online</span></h1>
-  <p class="alt">İki kişi aynı anda oynar. Savaşlar ikilidir; ortağının POKéMON'u senin yanında savaşır. Katılan kişi yalnız dilini, cinsiyetini ve adını seçer.</p>
-
-  <section class="kutu" id="romKutu">
-    <h2>1. Oyun dosyası</h2>
-    <p id="romDurum">Oyun dosyası (.gba) seçilmedi.</p>
-    <p class="kucuk">Oda kuran kişi oyun dosyasını seçmeli. Katılan kişi seçmek zorunda değil: oyun dosyası yoksa oyunu
-      ortağının bilgisayarında çalışır, ekranı telefonuna gelir, tuşları oradan oynar.</p>
-    <label class="dugme ikincil">Oyun dosyasını seç<input type="file" id="romSec" hidden></label>
-    <button class="dugme ikincil" id="yerelRom" hidden>Bu bilgisayardaki oyunu kullan</button>
-  </section>
-
-  <section class="kutu" id="odaKutu">
-    <h2>2. Oda</h2>
-    <button class="dugme" id="odaKur">Oda kur</button>
-    <div class="satir">
-      <input id="kodGir" maxlength="6" placeholder="ODA KODU" autocomplete="off" autocapitalize="characters" spellcheck="false">
-      <button class="dugme" id="katil">Katıl</button>
+  <header class="tanit">
+    <div>
+      <h1>FireRed TR <span>online</span></h1>
+      <p class="alt">Bir arkadaşınla aynı dünyada gez, savaşlara yan yana gir. Biriniz oda kurar, öteki koduyla katılır.</p>
     </div>
-    <button class="dugme bos" id="tekBasina">Tek başına oyna</button>
-    <p id="odaDurum" role="status"></p>
-    <button class="dugme ikincil" id="davet" hidden>Davet bağlantısını paylaş</button>
-  </section>
+    <svg class="baglanti-resmi" viewBox="0 0 320 132" aria-hidden="true">
+      <path class="kablo" d="M82 96v14q0 14 14 14h128q14 0 14-14V96"/><path class="akim" d="M82 96v14q0 14 14 14h128q14 0 14-14V96"/>
+      <g class="konsol bir"><rect x="8" y="8" width="148" height="90" rx="20"/><rect class="cam" x="44" y="22" width="76" height="52" rx="4"/><path class="yer" d="M44 60h76v10q0 4-4 4H48q-4 0-4-4z"/><path class="kisi" d="M74 38h12v8h4v8h-4v8h-4v-4h-4v4h-4v-8h-4v-8h4z"/><path class="tus" d="M23 40h6v6h6v6h-6v6h-6v-6h-6v-6h6z"/><circle class="tus" cx="133" cy="55" r="5"/><circle class="tus" cx="143" cy="44" r="5"/></g>
+      <g class="konsol iki"><rect x="164" y="8" width="148" height="90" rx="20"/><rect class="cam" x="200" y="22" width="76" height="52" rx="4"/><path class="yer" d="M200 60h76v10q0 4-4 4h-68q-4 0-4-4z"/><path class="kisi" d="M232 38h12v8h4v8h-4v8h-4v-4h-4v4h-4v-8h-4v-8h4z"/><path class="tus" d="M179 40h6v6h6v6h-6v6h-6v-6h-6v-6h6z"/><circle class="tus" cx="289" cy="55" r="5"/><circle class="tus" cx="299" cy="44" r="5"/></g>
+    </svg>
+  </header>
+
+  <div class="secenekler">
+    <section class="kutu bir" id="kurKutu" aria-labelledby="kurBaslik">
+      <h2 id="kurBaslik">Oda kur</h2>
+      <p>Oyun senin cihazında çalışır. Çıkan kodu arkadaşına gönderirsin.</p>
+      <div class="dosya" id="romKutu">
+        <p id="romDurum">Oyun dosyan (.gba) seçili değil.</p>
+        <label class="baglanti" tabindex="0" id="romEtiket"><span>Dosya seç</span><input type="file" id="romSec" accept=".gba,application/octet-stream" hidden></label>
+      </div>
+      <button class="dugme ikincil" id="yerelRom" hidden>Bu bilgisayardaki oyunu kullan</button>
+      <button class="dugme" id="odaKur">Oda kur</button>
+      <button class="dugme bos" id="tekBasina">Tek başına oyna</button>
+      <p id="odaDurum" role="status"></p>
+    </section>
+
+    <section class="kutu iki" id="katilKutu" aria-labelledby="katilBaslik">
+      <h2 id="katilBaslik">Odaya katıl</h2>
+      <p>Arkadaşının gönderdiği 6 haneli kodu yaz.</p>
+      <label class="gizli-yazi" for="kodGir">Oda kodu</label>
+      <input id="kodGir" maxlength="6" placeholder="KOD" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go">
+      <button class="dugme" id="katil">Katıl</button>
+      <p class="kucuk" id="katilNot"></p>
+    </section>
+  </div>
+  <p class="kucuk alt-not">Oyun dosyan ve kayıtların yalnız bu tarayıcıda durur, siteye yüklenmez.</p>
 </main>
 
 <main id="oyun" class="ekran" hidden>
   <header id="durum">
+    <span id="hat" aria-hidden="true"><i></i><b></b><i></i></span>
     <span id="odaBilgi"></span>
     <span id="ortakBilgi">Ortak bekleniyor…</span>
     <button id="tamEkranUst" aria-label="Tam ekran" title="Tam ekran">⛶</button>
     <button id="menuAc" aria-label="Menü">☰</button>
   </header>
-  <div id="ortakSavas" hidden></div>
-  <div id="ekranKap"><canvas id="ekran" width="240" height="160"></canvas></div>
+  <div id="bekle" hidden>
+    <p>Oda kodu <strong id="bekleKod"></strong></p>
+    <button id="kodKopya">Kopyala</button><button id="davetSerit">Davet et</button>
+    <button id="bekleKapat" aria-label="Bu şeridi kapat">×</button>
+  </div>
+  <div id="ekranKap"><canvas id="ekran" width="240" height="160"></canvas><div id="ortakSavas" hidden></div></div>
 
   <div id="pad" aria-hidden="true">
-    <div class="omuz"><button data-t="L" class="birim" data-birim="L">L</button><button data-t="R" class="birim" data-birim="R">R</button></div>
+    <div class="omuz"><button tabindex="-1" data-t="L" class="birim" data-birim="L">L</button><button tabindex="-1" data-t="R" class="birim" data-birim="R">R</button></div>
     <div class="alt-pad">
       <div id="yon" class="birim" data-birim="yon">
-        <button data-t="Up" class="y u">▲</button><button data-t="Left" class="y l">◀</button>
-        <button data-t="Right" class="y r">▶</button><button data-t="Down" class="y d">▼</button>
+        <button tabindex="-1" data-t="Up" class="y u">▲</button><button tabindex="-1" data-t="Left" class="y l">◀</button>
+        <button tabindex="-1" data-t="Right" class="y r">▶</button><button tabindex="-1" data-t="Down" class="y d">▼</button>
       </div>
-      <div id="ab" class="birim" data-birim="ab"><button data-t="B" class="b">B</button><button data-t="A" class="a">A</button></div>
+      <div id="ab" class="birim" data-birim="ab"><button tabindex="-1" data-t="B" class="b">B</button><button tabindex="-1" data-t="A" class="a">A</button></div>
     </div>
-    <div class="secim birim" data-birim="secim"><button data-t="Select">SELECT</button><button data-t="Start">START</button></div>
+    <div class="secim birim" data-birim="secim"><button tabindex="-1" data-t="Select">SELECT</button><button tabindex="-1" data-t="Start">START</button></div>
   </div>
 
-  <dialog id="menu">
-    <h2>Menü</h2>
-    <button class="dugme" id="davetOyun" hidden>Davet bağlantısını paylaş</button>
-    <button class="dugme ikincil" id="sifirla">Oyunu yeniden başlat</button>
-    <button class="dugme ikincil" id="cikis">Giriş ekranına dön</button>
-    <button class="dugme" id="durumAc">Kayıt yerleri (anlık kayıt)</button>
-    <button class="dugme ikincil" id="kaydiIndir">Kaydı indir (.sav)</button>
-    <label class="dugme ikincil">Kayıt yükle (.sav)<input type="file" id="kayitYukle" accept=".sav" hidden></label>
-    <button class="dugme ikincil" id="tamEkran">Tam ekran</button>
-    <button class="dugme ikincil" id="kolAc" hidden>Oyun kolu: kapalı</button>
-    <button class="dugme ikincil" id="padGoster">Dokunmatik tuşlar: aç / kapat</button>
-    <button class="dugme ikincil" id="tusDuzen">Tuş düzeni ve boyutu</button>
-    <button class="dugme ikincil" id="titresim">Titreşim: açık</button>
-    <p class="kucuk">Klavye: ok tuşları, X = A, Z = B, Enter = START, Backspace = SELECT, A = L, S = R. Bilgisayarda oyun kolu takınca kendiliğinden çalışır; telefonda buradan açılır.</p>
-    <button class="dugme bos" id="menuKapat">Kapat</button>
+  <dialog id="menu" aria-labelledby="menuBaslik">
+    <header><h2 id="menuBaslik">Menü</h2><button class="kapat" id="menuKapat" aria-label="Menüyü kapat">×</button></header>
+    <button class="dugme" id="davetOyun" hidden>Arkadaşını davet et</button>
+
+    <h3>Kayıt</h3>
+    <div class="izgara">
+      <button class="dugme ikincil" id="durumAc">Kayıt yerleri</button>
+      <button class="dugme ikincil" id="kaydiIndir">Kaydı indir</button>
+      <label class="dugme ikincil" id="kayitEtiket" tabindex="0">Kayıt yükle<input type="file" id="kayitYukle" accept=".sav" hidden></label>
+    </div>
+
+    <h3>Ses ve hız</h3>
+    <label class="ayar" id="sesSatir">Ses <input type="range" id="ses" min="0" max="100" step="5"><output id="sesYazi" for="ses"></output></label>
+    <button class="dugme ikincil" id="hizli" aria-pressed="false" hidden>Hızlı oynat: kapalı</button>
+
+    <h3>Ekran ve tuşlar</h3>
+    <div class="izgara">
+      <button class="dugme ikincil" id="tamEkran">Tam ekran</button>
+      <button class="dugme ikincil" id="padGoster">Ekran tuşlarını göster</button>
+      <button class="dugme ikincil" id="tusDuzen">Tuş yerleri ve boyutu</button>
+      <button class="dugme ikincil" id="titresim">Titreşim: açık</button>
+      <button class="dugme ikincil" id="kolAc" hidden>Oyun kolu: kapalı</button>
+    </div>
+    <dl class="tuslar" id="klavyeBilgi">
+      <div><dt>Yön</dt><dd>ok tuşları</dd></div><div><dt>A</dt><dd>X</dd></div><div><dt>B</dt><dd>Z</dd></div>
+      <div><dt>L / R</dt><dd>A / S</dd></div><div><dt>START</dt><dd>Enter</dd></div><div><dt>SELECT</dt><dd>Backspace</dd></div>
+    </dl>
+
+    <h3>Oyun</h3>
+    <div class="izgara">
+      <button class="dugme bos" id="sifirla">Yeniden başlat</button>
+      <button class="dugme bos" id="cikis">Oyundan çık</button>
+    </div>
+  </dialog>
+  <dialog id="soru" aria-labelledby="soruBaslik">
+    <h2 id="soruBaslik"></h2><p id="soruYazi"></p>
+    <div class="satir"><button class="dugme bos" id="soruHayir">Vazgeç</button><button class="dugme" id="soruEvet"></button></div>
   </dialog>
   <dialog id="durumlar">
-    <h2>Kayıt yerleri</h2>
-    <p class="kucuk">Oyunun kendi kaydından (KAYDET) ayrıdır: oyunu tam o anıyla saklar. Bu tarayıcıda, geçmişi/site verilerini silene kadar durur.</p>
+    <header><h2>Kayıt yerleri</h2><button class="kapat" id="durumKapat" aria-label="Kayıt yerlerini kapat">×</button></header>
+    <p class="kucuk">Oyunu tam bulunduğun anda saklar. Oyunun içindeki KAYDET'ten ayrıdır ve site verilerini silene kadar bu tarayıcıda durur.</p>
     <div id="durumListe" role="list"></div>
     <p id="durumBilgi" class="kucuk" role="status"></p>
-    <button class="dugme bos" id="durumKapat">Kapat</button>
   </dialog>
 
   <div id="duzenCubuk" hidden>
@@ -89,6 +132,7 @@
     <div class="satir"><button class="dugme ikincil" id="duzenSifir">Varsayılan</button><button class="dugme" id="duzenBitti">Bitti</button></div>
   </div>
 </main>
+<div id="bildirim" role="status" hidden></div>
 <script type="module" src="uygulama.js"></script>
 </body>
 </html>

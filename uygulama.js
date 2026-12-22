@@ -36,6 +36,20 @@ const durumYaz = (metin, sinif) => {
   if (kopyaMod && yerelYazi) yerelYazi(metin);   // ikinci oyuncunun telefonunda da görünsün
 };
 let yerelYazi = null;
+function bildir(yazi) {   // kısa bilgi: oyunu durdurmaz, kendiliğinden kaybolur
+  const b = $('bildirim');
+  b.textContent = yazi; b.hidden = false;
+  clearTimeout(bildir.z); bildir.z = setTimeout(() => { b.hidden = true; }, 4500);
+}
+// Tarayıcının kendi soru penceresi bütün sayfayı (oyunu ve ortakla bağlantıyı) dondurur; bu soru dondurmaz
+function sor(baslik, yazi, evet) {
+  const k = $('soru');
+  $('soruBaslik').textContent = baslik; $('soruYazi').textContent = yazi; $('soruEvet').textContent = evet;
+  k.returnValue = ''; k.showModal();
+  return new Promise(ok => k.addEventListener('close', () => ok(k.returnValue === 'evet'), { once: true }));
+}
+$('soruEvet').addEventListener('click', () => $('soru').close('evet'));
+$('soruHayir').addEventListener('click', () => $('soru').close(''));
 
 // ------------------------------------------------------------------ 3. küçük IndexedDB deposu (ROM + kayıtlar)
 function depo() {
@@ -92,10 +106,17 @@ let romBaytlari = null, Module = null, ag = null, oda = null, rol = null, ortakB
 let romIzi = '', ewram = -1, sonOrtak = null, sonPartim = null, sonEkip = [], sonTam = [], sonGonderim = 0;
 
 // ------------------------------------------------------------------ 6. ROM seçimi
+function romYaz(metin, hata) {
+  $('romDurum').textContent = metin; $('romDurum').className = hata ? 'hata' : '';
+  $('romKutu').classList.toggle('hazir', !!romBaytlari);
+  $('romEtiket').querySelector('span').textContent = romBaytlari ? 'Değiştir' : 'Dosya seç';
+  $('katilNot').textContent = romBaytlari ? 'Oyun bu cihazda, kendi dosyanla çalışır.'
+    : 'Oyun dosyan yoksa da olur: oyun arkadaşının bilgisayarında çalışır, görüntüsü buraya gelir (sessiz).';
+}
 async function romHazirla() {
   romBaytlari = await depoAl('rom');
-  if (romBaytlari && romSurumu(romBaytlari) < KUTU.SURUM) { romBaytlari = null; $('romDurum').textContent = ESKI_ROM; }
-  if (romBaytlari) $('romDurum').textContent = 'Oyun dosyası hazır (' + Math.round(romBaytlari.byteLength / 1024) + ' KB). İstersen başkasını seç.';
+  if (romBaytlari && romSurumu(romBaytlari) < KUTU.SURUM) { romBaytlari = null; romYaz(ESKI_ROM, true); }
+  else romYaz(romBaytlari ? 'Oyun dosyan hazır.' : 'Oyun dosyan (.gba) seçili değil.');
   try {   // yalnız sunucu --rom ile ve bu bilgisayardan açıldıysa
     const r = await fetch('yerel/oyun.gba', { method: 'HEAD' });
     if (r.ok) $('yerelRom').hidden = false;
@@ -111,26 +132,33 @@ async function romIziAl() {   // iki oyuncunun oyun dosyası aynı mı
   const h = new Uint8Array(await crypto.subtle.digest('SHA-1', romBaytlari));
   romIzi = [...h.subarray(0, 6)].map(x => x.toString(16).padStart(2, '0')).join('');
 }
-const ESKI_ROM = 'Bu oyun dosyası eski sürüm. Masaüstündeki "pokemon fire red test1" klasöründen yeni dosyayı seç.';
-$('romSec').addEventListener('change', async e => {
-  const f = e.target.files[0];
+const ESKI_ROM = 'Bu oyun dosyası eski sürüm. Yeni sürümü seç.';
+let romSonrasi = null;   // dosya seçilince sürecek iş (Oda kur / Tek başına oyna)
+async function romAl(f) {
+  const is = romSonrasi; romSonrasi = null;
   if (!f) return;
   const b = new Uint8Array(await f.arrayBuffer());
-  if (b.length < 0x100000 || String.fromCharCode(...b.subarray(0xAC, 0xB0)) !== 'BPRE') {
-    $('romDurum').textContent = 'Bu dosya FireRed oyun dosyasına benzemiyor. FireRed TR .gba dosyasını seç.';
-    return;
-  }
-  if (romSurumu(b) < KUTU.SURUM) { $('romDurum').textContent = ESKI_ROM; return; }
+  if (b.length < 0x100000 || String.fromCharCode(...b.subarray(0xAC, 0xB0)) !== 'BPRE') return romYaz('Bu dosya uygun değil. FireRed TR .gba dosyasını seç.', true);
+  if (romSurumu(b) < KUTU.SURUM) return romYaz(ESKI_ROM, true);
   romBaytlari = b;
   await depoKoy('rom', b);
-  $('romDurum').textContent = 'Oyun dosyası hazır: ' + f.name;
+  romYaz('Hazır: ' + f.name);
+  if (is) is();
+}
+$('romSec').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; romAl(f); });
+$('romSec').addEventListener('cancel', () => { romSonrasi = null; });
+for (const o of ['dragover', 'drop']) $('giris').addEventListener(o, e => {   // bilgisayarda dosyayı sayfaya bırak
+  e.preventDefault();
+  if (o === 'drop') romAl(e.dataTransfer.files[0]);
 });
 $('yerelRom').addEventListener('click', async () => {
   const r = await fetch('yerel/oyun.gba');
   romBaytlari = new Uint8Array(await r.arrayBuffer());
   await depoKoy('rom', romBaytlari);
-  $('romDurum').textContent = 'Bu bilgisayardaki oyun dosyası kullanılıyor.';
+  romYaz('Bu bilgisayardaki oyun dosyası kullanılıyor.');
 });
+// etiket görünümlü dosya düğmeleri klavyeyle de açılsın
+for (const e of ['romEtiket', 'kayitEtiket']) $(e).addEventListener('keydown', o => { if (o.key === 'Enter' || o.key === ' ') { o.preventDefault(); $(e).querySelector('input').click(); } });
 
 // ------------------------------------------------------------------ 7. bağlantı (baglanti.js: evdeki sunucu ya da MQTT)
 let agHazir = null;
@@ -161,18 +189,15 @@ function oyunIleti(m) {
     oda = m.kod; rol = m.rol;
     localStorage.setItem('frtr-son-oda', oda);
     $('odaBilgi').textContent = 'ODA ' + oda;
-    if (rol === 'ana' && !Module) durumYaz('', '');
-    if (rol === 'ana') {
-      $('odaDurum').innerHTML = 'Oda kuruldu. Bu kodu arkadaşına ver:<span class="kod"></span>';
-      $('odaDurum').querySelector('.kod').textContent = oda;
-    }
-    $('davet').hidden = false;
+    if (rol === 'ana' && !Module) durumYaz('Oyun açılıyor…');
+    $('bekleKod').textContent = oda;
     $('davetOyun').hidden = false;
     if (rol !== 'ana') {
       // ikinci oyuncu: birinci oyuncunun oyununun o anki hâline girer (başlık ekranı, OAK tanıtımı yok)
       if (Module) return;
       dunyaBekle = true;
       durumYaz('Ortağının oyunu bekleniyor…');
+      if (!kopyaMod) odaYokUyar(y => durumYaz(y, 'hata'));
       benGeldim();
     } else oyunuBaslat();
   } else if (m.t === 'kayit-iste') {
@@ -207,31 +232,46 @@ function oyunIleti(m) {
   }
 }
 
-$('odaKur').addEventListener('click', async () => {
-  if (!romHazirMi()) return;
+async function odaKur() {
+  if (!romHazirMi(odaKur)) return;
   tamEkranDene();
+  $('odaKur').disabled = true;
   try { durumYaz('Oda kuruluyor…'); await (await agAl()).kur(); } catch (e) { durumYaz(e.message, 'hata'); }
-});
+  $('odaKur').disabled = false;
+}
+$('odaKur').addEventListener('click', odaKur);
 $('katil').addEventListener('click', () => { tamEkranDene(); katil(); });
 $('kodGir').addEventListener('keydown', e => { if (e.key === 'Enter') katil(); });
+$('kodGir').addEventListener('input', () => { const k = $('kodGir'); k.value = kodTemizle(k.value); });
+function kodTemizle(k) { return k.toUpperCase().replace(/İ/g, 'I').replace(/[^A-Z0-9]/g, '').slice(0, 6); }
+// herkese açık aracılar "böyle bir oda yok" demez: ortak bir süre görünmezse söyle
+function odaYokUyar(yaz) {
+  setTimeout(() => { if (!ortakBagli) yaz('Bu kodla açık bir oda görünmüyor. Kodu ve arkadaşının sayfasının açık olduğunu kontrol et. Beklemeyi sürdürüyorum…'); }, 12000);
+}
 async function katil() {
-  const kod = $('kodGir').value.trim().toUpperCase();
+  const kod = kodTemizle($('kodGir').value);
+  $('katilKutu').append($('odaDurum'));
   if (kod.length !== 6) return durumYaz('Oda kodu 6 harf/rakam olmalı.', 'hata');
   uzakIstemci = !romBaytlari;   // oyun dosyası yok: oyun ortağın bilgisayarında çalışır, ekranı buraya gelir
   try { durumYaz('Katılınıyor…'); await (await agAl()).katil(kod); } catch (e) { durumYaz(e.message, 'hata'); }
 }
-$('tekBasina').addEventListener('click', () => { if (!romHazirMi()) return; tekBasina = true; oyunuBaslat(); });
-function romHazirMi() {
+function tekOyna() { if (!romHazirMi(tekOyna)) return; tekBasina = true; tamEkranDene(); oyunuBaslat(); }
+$('tekBasina').addEventListener('click', tekOyna);
+function romHazirMi(sonra) {   // dosya yoksa seçtir, seçilince kaldığı yerden sürdür
+  $('kurKutu').append($('odaDurum'));
   if (romBaytlari) return true;
-  durumYaz('Önce oyun dosyasını seç.', 'hata');
+  romSonrasi = sonra;
+  $('romSec').click();
   return false;
 }
 
+let bekleKapandi = false;
 function ortakDurumu() {
   const o = $('ortakBilgi');
+  $('bekle').hidden = bekleKapandi || kopyaMod || rol !== 'ana' || ortakBagli || !oda;
   if (tekBasina) { o.textContent = 'Tek başına'; o.className = ''; return; }
   if (uzakIstemci) { o.textContent = ortakBagli ? 'Ortağının dünyasındasın' : 'Ortak bekleniyor…'; o.className = ortakBagli ? 'bagli' : ''; return; }
-  if (!ortakBagli) { o.textContent = oda ? 'Ortak bekleniyor… (kod: ' + oda + ')' : 'Bağlantı yok'; o.className = ''; return; }
+  if (!ortakBagli) { o.textContent = oda ? 'Ortak bekleniyor…' : 'Bağlantı yok'; o.className = ''; return; }
   o.textContent = sonOrtak ? 'Ortak: ' + adCoz(sonOrtak.ad) + (sonOrtak.mon ? '' : ' (POKéMON\'u yok)') : 'Ortak bağlandı';
   o.className = 'bagli';
   const s = $('ortakSavas');
@@ -250,10 +290,14 @@ async function kaydiHemenSakla() {   // emülatörün son kaydını beklemeden t
   if (rol !== 'ana') await anlikSakla();
   return !!s;
 }
-async function oyunuSifirla() {
-  await kaydiHemenSakla();
+let kayitKilitli = false;
+function donusYaz() {   // sayfa yenilenince aynı yere dön (geriDon)
   if (tekBasina) sessionStorage.setItem('frtr-geri', JSON.stringify({ tek: true }));
   else if (oda) sessionStorage.setItem('frtr-geri', JSON.stringify({ oda, ana: rol === 'ana' }));
+}
+async function oyunuSifirla() {
+  await kaydiHemenSakla();
+  donusYaz();
   location.reload();
 }
 async function geriDon() {   // yenilemeden sonra: aynı odaya dön
@@ -273,7 +317,7 @@ async function oyunuBaslat() {
   await romIziAl();
   $('giris').hidden = true;
   $('oyun').hidden = false;
-  if (!oda) $('odaBilgi').textContent = tekBasina ? '' : '';
+  uyanikTut();
   ortakDurumu();
   const { default: mGBA } = await import('./mgba/mgba.wrapper.js');
   Module = await mGBA({ canvas: $('ekran') });
@@ -285,7 +329,7 @@ async function oyunuBaslat() {
   try { Module.FS.unlink(kayitYolu); } catch (e) { /* yok */ }
   if (kayit) Module.FS.writeFile(kayitYolu, kayit);
   Module.addCoreCallbacks({
-    saveDataUpdatedCallback: () => { const s = Module.getSave(); if (s) depoKoy('kayit-' + kayitYuvasi, new Uint8Array(s)); },
+    saveDataUpdatedCallback: () => { if (kayitKilitli) return; const s = Module.getSave(); if (s) depoKoy('kayit-' + kayitYuvasi, new Uint8Array(s)); },
   });
   // mGBA kendiliğinden "anlık durum" saklar ve açılışta kayıt dosyası yerine onu yükler. Dosyanın adı ROM adından geldiği için
   // aynı tarayıcıdaki iki oyun birbirinin durumunu yüklüyordu (misafir "RED" oluyordu, yeniden başlatma da işlemiyordu): kapat.
@@ -294,7 +338,7 @@ async function oyunuBaslat() {
   if (ilkAnlik) $('ekran').style.visibility = 'hidden';   // kopya yüklenene kadar başlık ekranı görünmesin
   Module.loadGame(romYolu, kayitYolu);
   Module.toggleInput(false);   // klavyeyi biz yönetiyoruz (oda kodu kutusu vb. ile çakışmasın)
-  if (kopyaMod) try { Module.setVolume(0); } catch (e) { /* yok */ }   // iki oyunun sesi üst üste binmesin
+  sesVer(Module, kopyaMod ? 0 : sesDuzeyi);   // iki oyunun sesi üst üste binmesin
   if (ilkAnlik) await ilkAnlikYukle();
   oyunHazir = true;
   setInterval(esitle, 400);
@@ -724,13 +768,14 @@ function uzakIstemciIleti(m) {
     $('odaBilgi').textContent = 'ODA ' + oda;
     uzakEkranAc();
     uzakBilgi('Ortağına bağlanılıyor… (ortağının sayfası bilgisayarında açık olmalı)');
+    odaYokUyar(uzakBilgi);
   } else if (m.t === 'ortak-geldi') {
     ortakBagli = true; ortakDurumu(); uzakIste();
   } else if (m.t === 'ortak-gitti' || m.t === 'baglanti-koptu') {
     ortakBagli = false; ortakDurumu();
     uzakBilgi('Ortağının bağlantısı koptu. Geri gelmesi bekleniyor…');
   } else if (m.t === 'hata') {
-    uzakBilgi(m.mesaj);
+    if ($('giris').hidden) uzakBilgi(m.mesaj); else durumYaz(m.mesaj, 'hata');
   } else if (m.t === 'veri') {
     sonOrtak = m; ortakBagli = true; ortakDurumu();
   } else if (m.t === 'uzak-durum') {
@@ -753,6 +798,7 @@ function uzakEkranAc() {
   $('giris').hidden = true;
   $('oyun').hidden = false;
   $('ekran').hidden = true;
+  uyanikTut();
   if (!$('uzakVideo')) {
     const v = document.createElement('video');
     v.id = 'uzakVideo'; v.muted = true; v.playsInline = true; v.autoplay = true; v.setAttribute('playsinline', '');
@@ -926,6 +972,13 @@ function perdeGoster(kod) {
   c.clearRect(0, 0, 720, 480);
   perdeCiz(c, 720, 480, kod);
 }
+// ses: birlikte sahne/savaş izlenirken öteki oyunun sesi duyulur, yoksa kendi oyununki
+let izleSesi = false, sesDuzeyi = Math.min(1, Math.max(0, Number(localStorage.getItem('frtr-ses') ?? 1)));
+function sesVer(m, v) { try { m.setVolume(v); } catch (e) { /* ses yok */ } }
+function sesUygula() {
+  if (Module) sesVer(Module, izleSesi ? 0 : sesDuzeyi);
+  try { if (uzakCerceve) uzakCerceve.contentWindow.frtrOnline.ses(izleSesi ? sesDuzeyi : 0); } catch (e) { /* çerçeve yenileniyor */ }
+}
 const ortakOyun = ortakKur({
   gizle: perdeGoster,
   bellek, gonder, get basili() { return basili; },
@@ -945,14 +998,14 @@ const ortakOyun = ortakKur({
       $('ekranKap').append(t);
       const ciz = () => { try { c.drawImage(uzakCerceve.contentWindow.document.getElementById('ekran'), 0, 0, 240, 160); perdeCiz(c, 240, 160, uzakCerceve.contentWindow.frtrOnline.gizli(1)); } catch (e) { /* çerçeve yenileniyor */ } izleDongu = requestAnimationFrame(ciz); };
       ciz();
-      try { uzakCerceve.contentWindow.frtrOnline.ses(1); Module.setVolume(0); } catch (e) { /* ses */ }
+      izleSesi = true; sesUygula();
     } else { $('ekranKap').append(izleVideo); ekranBag.izle(); }
   },
   goruntuKapa: () => {
     if (kopyaMod) return;
     cancelAnimationFrame(izleDongu); ekranBag.birak();
     const t = $('izleEkran'); if (t) t.remove();
-    try { if (uzakCerceve) { uzakCerceve.contentWindow.frtrOnline.ses(0); Module.setVolume(1); } } catch (e) { /* ses */ }
+    izleSesi = false; sesUygula();
   },
 });
 
@@ -962,7 +1015,7 @@ function bas(t) { const n = (basili.get(t) || 0) + 1; basili.set(t, n); if (n ==
 function birak(t) { const n = (basili.get(t) || 0) - 1; basili.set(t, Math.max(0, n)); if (n === 0) { if (Module) Module.buttonUnpress(t); if (uzakIstemci) tusYolla(); ortakOyun.tusDegisti(); } }
 
 let titresimAcik = localStorage.getItem('frtr-titresim') !== '0', duzenModu = false;
-document.querySelectorAll('#pad button[data-t]').forEach(d => {
+document.querySelectorAll('#pad button[data-t]:not(.y)').forEach(d => {
   const t = d.dataset.t;
   let aktif = false, basZamani = 0;
   const ac = e => { e.preventDefault(); if (duzenModu) return; if (!aktif) { aktif = true; basZamani = performance.now(); d.classList.add('basili'); bas(t); if (titresimAcik && navigator.vibrate) navigator.vibrate(8); } };
@@ -981,18 +1034,44 @@ document.querySelectorAll('#pad button[data-t]').forEach(d => {
   d.addEventListener('contextmenu', e => e.preventDefault());
 });
 
+// Yön tuşu tek parçadır: parmak kaldırılmadan sağdan yukarıya kaydırılabilir. Yön, merkeze göre açıyla bulunur.
+{
+  const y = $('yon');
+  let no = null, simdiki = null, basZamani = 0;
+  const sec = t => {
+    if (t === simdiki) return;
+    const eski = simdiki, gecen = performance.now() - basZamani;
+    simdiki = t; basZamani = performance.now();
+    y.querySelectorAll('.y').forEach(d => d.classList.toggle('basili', d.dataset.t === t));
+    if (eski) { if (t) birak(eski); else setTimeout(() => birak(eski), Math.max(0, 70 - gecen)); }   // kısa dokunuş kaçmasın
+    if (t) { bas(t); if (titresimAcik && navigator.vibrate) navigator.vibrate(8); }
+  };
+  const bak = e => {
+    const r = y.getBoundingClientRect(), dx = (e.clientX - r.left) / r.width - 0.5, dy = (e.clientY - r.top) / r.height - 0.5;
+    if (Math.hypot(dx, dy) < 0.1) return;   // tam ortada yön belirsiz: öncekini koru
+    // çapraza yakınken iki yön arasında titremesin: eksen değişimi belirgin olmalı
+    const yatay = simdiki === 'Left' || simdiki === 'Right' ? Math.abs(dx) * 1.25 > Math.abs(dy) : Math.abs(dx) > Math.abs(dy) * (simdiki ? 1.25 : 1);
+    sec(yatay ? (dx < 0 ? 'Left' : 'Right') : (dy < 0 ? 'Up' : 'Down'));
+  };
+  const bitir = e => { if (e.pointerId === no) { no = null; sec(null); } };
+  y.addEventListener('pointerdown', e => { e.preventDefault(); if (duzenModu || no !== null) return; no = e.pointerId; y.setPointerCapture(no); bak(e); });
+  y.addEventListener('pointermove', e => { if (e.pointerId === no) bak(e); });
+  for (const o of ['pointerup', 'pointercancel', 'lostpointercapture']) y.addEventListener(o, bitir);
+  y.addEventListener('contextmenu', e => e.preventDefault());
+}
+
 const KLAVYE = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', x: 'A', X: 'A', z: 'B', Z: 'B',
   Enter: 'Start', Backspace: 'Select', a: 'L', A: 'L', s: 'R', S: 'R' };
-const klavyeBasili = new Set();
+const klavyeBasili = new Map();   // fiziksel tuş -> oyun tuşu (Shift / Caps Lock basılıyken değişse de doğru tuş bırakılsın)
 addEventListener('keydown', e => {
-  if (kopyaMod || $('oyun').hidden || e.target.closest('input, dialog[open]')) return;
+  if (kopyaMod || $('oyun').hidden || document.querySelector('dialog[open]') || e.ctrlKey || e.altKey || e.metaKey) return;
   const t = KLAVYE[e.key];
   if (!t) return;
   e.preventDefault();
-  if (!klavyeBasili.has(e.code)) { klavyeBasili.add(e.code); bas(t); }
+  if (!klavyeBasili.has(e.code)) { klavyeBasili.set(e.code, t); bas(t); }
 });
 addEventListener('keyup', e => {
-  const t = KLAVYE[e.key];
+  const t = klavyeBasili.get(e.code);
   if (t && klavyeBasili.delete(e.code)) birak(t);
 });
 function hepsiniBirak() {   // sayfa arkaya gitti / odak kaçtı: hiçbir tuş basılı kalmasın
@@ -1043,7 +1122,33 @@ function kolOku() {
 requestAnimationFrame(kolOku);
 
 // ------------------------------------------------------------------ 11. menü
-$('menuAc').addEventListener('click', () => $('menu').showModal());
+$('menuAc').addEventListener('click', () => {
+  hepsiniBirak();
+  // dosyasız katılan oyuncuda oyun ve kaydı ortağının bilgisayarındadır, görüntü sessiz gelir
+  for (const i of ['kaydiIndir', 'kayitEtiket', 'sesSatir']) $(i).hidden = uzakIstemci;
+  $('sesSatir').previousElementSibling.hidden = uzakIstemci;
+  $('hizli').hidden = !tekBasina;
+  $('klavyeBilgi').hidden = dokunmatik;
+  $('padGoster').textContent = padGorunur() ? 'Ekran tuşlarını gizle' : 'Ekran tuşlarını göster';
+  $('menu').showModal();
+});
+// pencerenin dışına dokununca kapansın
+for (const i of ['menu', 'durumlar']) $(i).addEventListener('click', e => { if (e.target === $(i)) $(i).close(); });
+function sesYaz() { $('ses').value = Math.round(sesDuzeyi * 100); $('sesYazi').textContent = sesDuzeyi ? Math.round(sesDuzeyi * 100) + '%' : 'kapalı'; }
+$('ses').addEventListener('input', () => { sesDuzeyi = $('ses').value / 100; localStorage.setItem('frtr-ses', sesDuzeyi); sesYaz(); sesUygula(); });
+sesYaz();
+// yalnız tek başına: iki oyunun hızı farklı olursa birlikte oynanamaz
+$('hizli').addEventListener('click', () => {
+  const ac = $('hizli').getAttribute('aria-pressed') !== 'true';
+  $('hizli').setAttribute('aria-pressed', ac); $('hizli').textContent = 'Hızlı oynat: ' + (ac ? '2 kat' : 'kapalı');
+  if (Module && Module.setFastForwardMultiplier) Module.setFastForwardMultiplier(ac ? 2 : 1);
+});
+// oynarken telefon ekranı kararmasın
+async function uyanikTut() {
+  if (kopyaMod || !navigator.wakeLock || document.hidden || $('oyun').hidden) return;
+  try { await navigator.wakeLock.request('screen'); } catch (e) { /* pil tasarrufu izin vermedi */ }
+}
+document.addEventListener('visibilitychange', uyanikTut);
 $('menuKapat').addEventListener('click', () => $('menu').close());
 // Tam ekran: telefonda odaya girince ve ilk dokunuşta kendiliğinden, her zaman ⛶ düğmesiyle. iPhone'da tarayıcı tam ekranı yok:
 // üst çubuk gizlenir (sayfa içi tam ekran) ve "Ana Ekrana Ekle" önerilir.
@@ -1063,7 +1168,7 @@ function tamEkranDegistir() {
     tamEkranKapatti = false; tamEkranAc();
     if (!tamEkranVar && !navigator.standalone && !localStorage.getItem('frtr-iphone')) {
       localStorage.setItem('frtr-iphone', '1');
-      alert('iPhone\'da adres çubuğunun da gitmesi için: Paylaş → Ana Ekrana Ekle. Oyunu oradan açınca tam ekran olur.');
+      bildir('Adres çubuğu da gitsin istersen: Paylaş → Ana Ekrana Ekle.');
     }
   }
 }
@@ -1075,37 +1180,52 @@ $('tamEkran').addEventListener('click', () => { $('menu').close(); tamEkranDegis
 $('tamEkranUst').addEventListener('click', tamEkranDegistir);
 $('pad').addEventListener('pointerup', tamEkranDene);
 $('ekranKap').addEventListener('dblclick', tamEkranDegistir);
+const padGorunur = () => getComputedStyle($('pad')).display !== 'none';
 $('padGoster').addEventListener('click', () => {
-  const p = $('pad');
-  if (p.classList.contains('oto')) { p.classList.remove('oto'); p.hidden = false; } else p.hidden = !p.hidden;
+  const p = $('pad'), ac = !padGorunur();
+  p.classList.remove('oto'); p.hidden = !ac;
   $('menu').close();
 });
 // oyunu yeniden başlat (reset): kayıt silinmez, oyun başlık ekranından açılır
-$('sifirla').addEventListener('click', () => {
+$('sifirla').addEventListener('click', async () => {
   $('menu').close();
-  if (!confirm('Oyun yeniden başlasın mı? Kaydetmediğin ilerleme gider.')) return;
+  if (!await sor('Oyun yeniden başlasın mı?', 'Kaydetmediğin ilerleme gider.', 'Yeniden başlat')) return;
   if (uzakIstemci) agGonder({ t: 'uzak-reset', o: uzakOturum });
   else oyunuSifirla();
 });
 // giriş ekranına dön: oyun sayfadan kalkar (kayıtlar tarayıcıda kalır)
-$('cikis').addEventListener('click', () => {
+$('cikis').addEventListener('click', async () => {
   $('menu').close();
-  if (!confirm('Oyundan çıkıp giriş ekranına dönülsün mü? Kaydetmediğin ilerleme gider.')) return;
+  if (!await sor('Oyundan çıkılsın mı?', 'Kaydetmediğin ilerleme gider. Önceki kayıtların durur.', 'Oyundan çık')) return;
   location.href = location.pathname;
 });
 $('kaydiIndir').addEventListener('click', () => {
   const s = Module && Module.getSave();
-  if (!s) return alert('Henüz kayıt yok: oyunun içinden KAYDET.');
+  $('menu').close();
+  if (!s) return bildir('Henüz kayıt yok. Önce oyunun içinden KAYDET.');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([s]));
   a.download = 'frtr-online-' + kayitYuvasi + '.sav';
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 });
+// gerçek bir oyun kaydı mı: 128 KB ve en az bir bölümünde oyunun kayıt imzası (0x08012025) var
+function kayitGecerli(b) {
+  if (b.length < 0x20000 || b.length > 0x20100) return false;
+  for (let i = 0xFF8; i < 0x1C000; i += 0x1000) if (b[i] === 0x25 && b[i + 1] === 0x20 && b[i + 2] === 0x01 && b[i + 3] === 0x08) return true;
+  return false;
+}
 $('kayitYukle').addEventListener('change', async e => {
   const f = e.target.files[0];
+  e.target.value = '';
   if (!f) return;
-  await depoKoy('kayit-' + kayitYuvasi, new Uint8Array(await f.arrayBuffer()));
+  $('menu').close();
+  const b = new Uint8Array(await f.arrayBuffer());
+  if (!kayitGecerli(b)) return bildir('Bu dosya bir oyun kaydı değil; kaydın değişmedi.');
+  if (!await sor('Bu kayıt yüklensin mi?', 'Şu anki kaydının yerine geçer ve oyun yeniden başlar. Saklamak istersen önce “Kaydı indir” de.', 'Kaydı yükle')) return;
+  kayitKilitli = true;   // yenilenene kadar emülatör eskisini üstüne yazmasın
+  await depoKoy('kayit-' + kayitYuvasi, b);
+  donusYaz();
   location.reload();
 });
 
@@ -1169,9 +1289,9 @@ function durumCiz(liste, mesaj) {
   $('durumBilgi').textContent = mesaj || '';
 }
 async function durumIs(is, no) {
-  if (is === 'kaydet' && (await durumVarMi(no)) && !confirm(no + '. yerdeki kaydın üstüne yazılsın mı?')) return;
-  if (is === 'yukle' && !confirm(no + '. yer yüklensin mi? Şu anki ilerleme (kaydetmediysen) gider.')) return;
-  if (is === 'sil' && !confirm(no + '. yerdeki kayıt silinsin mi?')) return;
+  if (is === 'kaydet' && (await durumVarMi(no)) && !await sor(no + '. yerin üstüne yazılsın mı?', 'Oradaki eski kayıt silinir.', 'Üstüne yaz')) return;
+  if (is === 'yukle' && !await sor(no + '. yer yüklensin mi?', 'Kaydetmediğin ilerleme gider.', 'Yükle')) return;
+  if (is === 'sil' && !await sor(no + '. yerdeki kayıt silinsin mi?', 'Geri getirilemez.', 'Sil')) return;
   $('durumBilgi').textContent = 'Bekle…';
   if (uzakIstemci) return agGonder({ t: 'uzak-durum-is', o: uzakOturum, is, no });
   const mesaj = await DURUM_IS[is](no);
@@ -1257,13 +1377,16 @@ async function davetPaylas() {
   if (!oda) return;
   const url = location.origin + location.pathname + '?oda=' + oda;
   const metin = 'FireRed TR online: odama gel! Kod: ' + oda;
-  try {
-    if (navigator.share) await navigator.share({ title: 'FireRed TR online', text: metin, url });
-    else { await navigator.clipboard.writeText(metin + '\n' + url); alert('Bağlantı kopyalandı:\n' + url); }
-  } catch (e) { /* vazgeçti */ }
+  if (navigator.share && dokunmatik) { try { await navigator.share({ title: 'FireRed TR online', text: metin, url }); } catch (e) { /* vazgeçti */ } }
+  else kopyala(metin + '\n' + url, 'Davet bağlantısı kopyalandı. Arkadaşına yapıştır.');
 }
-$('davet').addEventListener('click', davetPaylas);
+async function kopyala(yazi, tamam) {
+  try { await navigator.clipboard.writeText(yazi); bildir(tamam); } catch (e) { bildir('Kopyalanamadı. Oda kodun: ' + oda); }
+}
 $('davetOyun').addEventListener('click', () => { $('menu').close(); davetPaylas(); });
+$('davetSerit').addEventListener('click', davetPaylas);
+$('kodKopya').addEventListener('click', () => kopyala(oda, 'Oda kodu kopyalandı.'));
+$('bekleKapat').addEventListener('click', () => { bekleKapandi = true; ortakDurumu(); });
 
 // ------------------------------------------------------------------ 12. başlangıç
 if (!crossOriginIsolated) {
@@ -1271,8 +1394,8 @@ if (!crossOriginIsolated) {
 }
 const davetKodu = new URLSearchParams(location.search).get('oda');
 const sonOda = davetKodu || localStorage.getItem('frtr-son-oda');
-if (sonOda) $('kodGir').value = sonOda.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
-if (davetKodu) durumYaz('Davet kodu hazır: oyun dosyan seçili değilse önce onu seç, sonra "Katıl"a bas.');
+if (sonOda) $('kodGir').value = kodTemizle(sonOda);
+if (davetKodu && !kopyaMod) { $('giris').classList.add('davetli'); $('katilKutu').append($('odaDurum')); durumYaz('Davet kodun hazır, Katıl\'a bas.'); }
 if (matchMedia('(hover: hover) and (pointer: fine)').matches) $('pad').classList.add('oto');
 if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) document.body.classList.add('tam');
 if (kopyaMod) kopyaBaslat(); else romHazirla().then(geriDon);
